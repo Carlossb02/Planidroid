@@ -29,7 +29,7 @@ import kotlinx.coroutines.CancellationException
     }
 }
 
-@Composable fun SettingsScreen(model:PlanidroidModel,uid:String){
+@Composable fun SettingsScreen(model:PlanidroidModel,uid:String,shared:()->Unit={},tools:()->Unit={}){
     val ctx=LocalContext.current;val online=LocalOnlineAccess.current;val coroutine=rememberCoroutineScope()
     val busy by model.busy.collectAsStateWithLifecycle()
     val approval by model.approval.collectAsStateWithLifecycle()
@@ -51,6 +51,10 @@ import kotlinx.coroutines.CancellationException
             Row(verticalAlignment=Alignment.CenterVertically){ProfileAvatar(uid,onClick={});Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(if(uid=="local")"Sin cuenta" else model.email(),style=MaterialTheme.typography.titleMedium);if(uid!="local")Text(when(approval){true->"Autorizado";false->"No autorizado";null->"Autorizado · sin conexión"},color=if(approval==true)Color(0xFF26834A)else MaterialTheme.colorScheme.error)}}
             if(uid=="local")Button(enabled=!busy,onClick={online("conectar tu cuenta")}){Text("Iniciar sesión con Google")}
             else TextButton(onClick={logout=true}){Text("Cerrar sesión")}
+        }
+        ActionFlow{
+            OutlinedButton(onClick=shared){Text("Compartido")}
+            OutlinedButton(onClick=tools){Text("Herramientas")}
         }
         Text("Personalización",style=MaterialTheme.typography.titleLarge)
         Choice("Tema",listOf("Sistema","Claro","Oscuro"),theme,{it}){model.setting(it,glass)}

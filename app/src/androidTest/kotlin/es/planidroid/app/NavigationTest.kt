@@ -26,7 +26,7 @@ class NavigationTest {
         var opened=false
         compose.setContent {
             PlanidroidTheme("Claro",false){
-                CalendarScreen(emptyList(),emptyList(),{},{},{},{},addEvent={day=it},importFile={opened=true})
+                CalendarScreen(emptyList(),emptyList(),{},{},addEvent={day=it},importFile={opened=true})
             }
         }
         compose.onNodeWithText("Planificar").assertIsDisplayed()
@@ -66,7 +66,7 @@ class NavigationTest {
         compose.setContent{
             PlanidroidTheme("Claro",false){
                 androidx.compose.foundation.layout.Box(Modifier.height(240.dp)){
-                    CalendarScreen(emptyList(),emptyList(),{},{},{},{planned=true},importFile={importOpened=true})
+                    CalendarScreen(emptyList(),emptyList(),{},{planned=true},importFile={importOpened=true})
                 }
             }
         }

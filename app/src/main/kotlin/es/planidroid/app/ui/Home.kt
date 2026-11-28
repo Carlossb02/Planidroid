@@ -29,7 +29,7 @@ private fun dayLabel(day:LocalDate,pattern:String="EEEE d 'de' MMMM")=
 @Composable internal fun Home(
     tasks:List<Task>,sessions:List<Session>,openEntry:(Session)->Unit,openTask:(Task)->Unit,
     inventory:()->Unit,shopping:()->Unit,calendar:()->Unit,buyCount:Int,
-    focus:()->Unit,recipes:()->Unit
+    focus:()->Unit,recipes:()->Unit,assistant:()->Unit={}
 ){
     val now by produceState(System.currentTimeMillis()){
         while(true){
@@ -40,19 +40,12 @@ private fun dayLabel(day:LocalDate,pattern:String="EEEE d 'de' MMMM")=
     val today=sessionDate(now)
     var more by rememberSaveable{mutableStateOf(false)}
     val taskMap=tasks.associateBy{it.id}
-    val agenda=sessions.filterNot{it.isBreak}.sortedBy{it.start}
-    val recent=agenda.filter{it.start<=now&&(it.done||it.end<=now)&&sessionDate(it.end-1)>=today.minusDays(7)}
-        .sortedByDescending{it.end}.take(4)
-    val todayEntries=agenda.filter{sessionDate(it.start)<=today&&sessionDate(it.end-1)>=today}
+    val agenda=homeAgenda(tasks,sessions,now,today)
+    val recent=agenda.recent.take(4)
+    val upcoming=agenda.upcoming
+    val todayEntries=sessions.filter{!it.isBreak&&sessionDate(it.start)<=today&&sessionDate(it.end-1)>=today}
     val events=todayEntries.count{it.calendarTitle.isNotBlank()}
     val sessionsToday=todayEntries.size-events
-    val anchors=sessions.filter{it.calendarTitle.isNotBlank()}.mapTo(mutableSetOf()){it.taskId}
-    val deadlines=tasks.filter{it.id !in anchors&&it.status !in listOf(Status.DONE,Status.ARCHIVED)}
-        .mapNotNull{task->runCatching{LocalDate.parse(task.due)}.getOrNull()?.let{HomeAgendaItem(it,task)}}
-    val planned=agenda.filter{!it.done&&it.end>now}.map{entry->
-        HomeAgendaItem(maxOf(today,sessionDate(entry.start)),taskMap[entry.taskId],entry)
-    }
-    val upcoming=(deadlines+planned).sortedWith(compareBy({it.day},{it.entry?.start?:Long.MAX_VALUE}))
 
 
     BoxWithConstraints(Modifier.fillMaxSize()){
@@ -79,7 +72,7 @@ private fun dayLabel(day:LocalDate,pattern:String="EEEE d 'de' MMMM")=
                     if(upcoming.isEmpty())Text("No tienes nada programado.",color=MaterialTheme.colorScheme.onSurfaceVariant)
                     (if(more)upcoming else upcoming.take(6)).forEach{item->
                         val entry=item.entry
-                        if(entry!=null)AgendaEntryCard(entry,item.task,today,ongoing=entry.start<=now){openEntry(entry)}
+                        if(entry!=null)AgendaEntryCard(entry,item.task,today,ongoing=entry.start<=now,deadline=item.deadline){openEntry(entry)}
                         else item.task?.let{task->
                             HomeAgendaCard(task.title,"Vencimiento",agendaDistance(item.day,today),Icons.Default.Flag,
                                 if(item.day<today)MaterialTheme.colorScheme.error else Peach){openTask(task)}
@@ -104,6 +97,7 @@ private fun dayLabel(day:LocalDate,pattern:String="EEEE d 'de' MMMM")=
                         HomeShortcut("Recetario","Mis recetas",Icons.Default.MenuBook,Lilac,Modifier.weight(1f),recipes)
                         HomeShortcut("Concentración","Temporizador",Icons.Default.Timer,Blue,Modifier.weight(1f),focus)
                     }
+                    HomeShortcut("Gemini","Asistente",Icons.Default.AutoAwesome,Lilac,Modifier.fillMaxWidth(),assistant)
                 }
             }
             if(wide)Row(horizontalArrangement=Arrangement.spacedBy(22.dp)){
@@ -141,7 +135,37 @@ private fun entryTime(entry:Session,today:LocalDate?=null):String{
     }
 }
 
-private data class HomeAgendaItem(val day:LocalDate,val task:Task?,val entry:Session?=null)
+internal data class HomeAgendaItem(val day:LocalDate,val task:Task?,val entry:Session?=null,val deadline:LocalDate?=null)
+internal data class HomeAgenda(val upcoming:List<HomeAgendaItem>,val recent:List<Session>)
+
+internal fun homeAgenda(tasks:List<Task>,sessions:List<Session>,now:Long,today:LocalDate=sessionDate(now)):HomeAgenda{
+    val taskMap=tasks.associateBy{it.id}
+    val entries=sessions.filter{!it.isBreak}
+    val calendarAnchors=entries.filter{it.calendarTitle.isNotBlank()}.mapTo(mutableSetOf()){it.taskId}
+    val active=tasks.filter{it.id !in calendarAnchors&&it.status !in listOf(Status.DONE,Status.ARCHIVED)}
+    val deadlines=active.mapNotNull{task->
+        runCatching{LocalDate.parse(task.due)}.getOrNull()?.let{date->task.id to date}
+    }.toMap()
+    val scheduledTasks=mutableSetOf<String>()
+    val planned=entries.filter{!it.done&&it.end>now}.sortedBy{it.start}.mapNotNull{entry->
+        val task=taskMap[entry.taskId]
+        val isEvent=entry.calendarTitle.isNotBlank()
+        if(!isEvent&&task!=null&&(task.status in listOf(Status.DONE,Status.ARCHIVED)||!scheduledTasks.add(task.id)))null
+        else HomeAgendaItem(maxOf(today,sessionDate(entry.start)),task,entry,
+            if(isEvent)null else deadlines[entry.taskId])
+    }
+    val unplanned=active.filter{it.id !in scheduledTasks}.mapNotNull{task->
+        deadlines[task.id]?.let{HomeAgendaItem(it,task)}
+    }
+    val upcoming=(unplanned+planned).sortedWith(compareBy({it.day},{it.entry?.start?:Long.MAX_VALUE}))
+    val alreadyShown=scheduledTasks+unplanned.mapNotNull{it.task?.id}
+    val recentTasks=alreadyShown.toMutableSet()
+    val recent=entries.filter{it.start<=now&&(it.done||it.end<=now)&&sessionDate(it.end-1)>=today.minusDays(7)}
+        .sortedByDescending{it.end}.filter{entry->
+            entry.calendarTitle.isNotBlank()||entry.taskId !in taskMap||recentTasks.add(entry.taskId)
+        }
+    return HomeAgenda(upcoming,recent)
+}
 
 internal fun agendaDistance(day:LocalDate,today:LocalDate):String{
     val days=ChronoUnit.DAYS.between(today,day)
@@ -154,12 +178,19 @@ internal fun agendaDistance(day:LocalDate,today:LocalDate):String{
     }
 }
 
-@Composable internal fun AgendaEntryCard(entry:Session,task:Task?,today:LocalDate,ongoing:Boolean=false,open:()->Unit){
+@Composable internal fun AgendaEntryCard(entry:Session,task:Task?,today:LocalDate,ongoing:Boolean=false,deadline:LocalDate?=null,open:()->Unit){
     val fixed=entry.calendarTitle.isNotBlank()
     val tint=if(fixed)MaterialTheme.colorScheme.tertiary else taskColor(task)
     val kind=if(fixed)"Evento" else if(entry.done)"Sesión completada" else "Sesión"
     val timing=if(isAllDayEvent(entry))"Todo el día" else time(entry.start)+"–"+time(entry.end)
-    HomeAgendaCard(entryTitle(entry,task),kind+" · "+timing,
+    val deadlineText=deadline?.let{date->
+        when{
+            date<today->"Vencida"
+            date==today->"Vence hoy"
+            else->"Vence "+agendaDistance(date,today).lowercase(spanish)
+        }
+    }
+    HomeAgendaCard(entryTitle(entry,task),listOfNotNull(kind,timing,deadlineText).joinToString(" · "),
         if(ongoing)"En curso" else agendaDistance(sessionDate(entry.start),today),
         if(fixed)Icons.Default.Event else if(entry.done)Icons.Default.CheckCircle else Icons.Default.Schedule,tint,open)
 }
@@ -193,7 +224,7 @@ internal fun agendaDistance(day:LocalDate,today:LocalDate):String{
         Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()){
             Column(Modifier.padding(16.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    IconButton(onClick=close){Icon(Icons.Default.Close,"Cerrar detalles")}
+                    AppBackButton(close)
                     Text(if(fixed)"Evento" else if(entry.isBreak)"Descanso" else "Sesión",
                         modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                     if(!fixed||task!=null)IconButton(onClick=onEdit){

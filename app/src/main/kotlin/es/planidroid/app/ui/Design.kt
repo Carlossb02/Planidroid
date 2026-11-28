@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -34,9 +35,20 @@ internal val ScreenGutter=16.dp
 
 internal fun Modifier.screenInsets()=safeContentPadding().imePadding()
 
-@Composable internal fun ScreenDialog(close:()->Unit,content:@Composable ()->Unit){
-    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false),
-        content=content)
+@Composable internal fun ScreenDialog(close:()->Unit,dockEnabled:Boolean=true,content:@Composable ()->Unit){
+    val navigation=LocalDockNavigation.current
+    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
+        if(navigation==null)content()
+        else WindowFrame{
+            val keyboardOpen=WindowInsets.ime.getBottom(LocalDensity.current)>0
+            Scaffold(contentWindowInsets=WindowInsets(0,0,0,0),containerColor=MaterialTheme.colorScheme.background,
+                bottomBar={
+                    if(!keyboardOpen)AppDock(navigation.copy(open={page->close();navigation.open(page)}),dockEnabled)
+                }){padding->
+                Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)){content()}
+            }
+        }
+    }
 }
 
 @Composable internal fun WindowFrame(content:@Composable ()->Unit){

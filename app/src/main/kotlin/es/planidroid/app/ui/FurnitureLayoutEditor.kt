@@ -1,9 +1,10 @@
 package es.planidroid.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -11,7 +12,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import es.planidroid.app.domain.*
 
@@ -33,14 +38,11 @@ private data class CompartmentForm(val existing:Zone?)
     val dirty=layout!=FurnitureLayout(layout.original)
     fun dismiss(){if(!busy)close()}
 
-    ScreenDialog(::dismiss){
+    ScreenDialog(::dismiss,dockEnabled=!busy){
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
             Box(Modifier.fillMaxSize().screenInsets(),contentAlignment=Alignment.TopCenter){
                 Column(Modifier.widthIn(max=760.dp).fillMaxSize()){
-                    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
-                        IconButton(enabled=!busy,onClick=::dismiss){Icon(Icons.Default.Close,"Cerrar distribución")}
-                        Text("Organizar mueble",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                    }
+                    AppHeader("Organizar mueble",if(busy)null else ::dismiss)
                     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
                         .padding(start=20.dp,end=20.dp,top=12.dp,bottom=32.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -137,68 +139,116 @@ private data class CompartmentForm(val existing:Zone?)
     }
 }
 
+private enum class GridAction { MOVE, RESIZE }
+
 @Composable private fun CompartmentEditor(existing:Zone?,initialDoor:Boolean,zones:List<Zone>,close:()->Unit,save:(Zone)->Unit){
     val peers=zones.filterNot{it==existing}
     var type by remember{mutableStateOf(existing?.type?:ZoneType.SHELF)}
     var name by remember{mutableStateOf(existing?.name.orEmpty())}
     var door by remember{mutableStateOf(existing?.door?:initialDoor)}
-    var manual by remember{mutableStateOf(false)}
-    var row by remember{mutableStateOf(((existing?.y?:0)+1).toString())}
-    var column by remember{mutableStateOf(((existing?.x?:0)+1).toString())}
-    var width by remember{mutableStateOf((existing?.w?:LayoutGrid.WIDTH).toString())}
-    var height by remember{mutableStateOf((existing?.h?:1).toString())}
+    var action by remember{mutableStateOf(GridAction.MOVE)}
+    var placements by remember{mutableStateOf(emptyMap<Boolean,Zone>())}
     val label=name.trim().ifBlank{LayoutGrid.defaultName(type,peers)}
     val validName=peers.none{it.name.equals(label,true)}&&(label==existing?.name||!label.equals(UnassignedCompartment,true))
-    val automatic=if(existing!=null&&existing.door==door){
-        existing.copy(name=label,type=type)
-    } else {
+    val current=existing?.takeIf{it.door==door}?.copy(name=label,type=type)
+    val automatic=if(current!=null&&LayoutGrid.fits(current,peers))current else{
         val preferredWidth=existing?.w?:if(type==ZoneType.BASKET)2 else LayoutGrid.WIDTH
         val preferredHeight=existing?.h?:if(type==ZoneType.DRAWER)2 else 1
         LayoutGrid.place(label,type,door,peers,preferredWidth,preferredHeight)
-            ?:if(existing==null)LayoutGrid.place(label,type,door,peers,1,1) else null
+            ?:LayoutGrid.place(label,type,door,peers,1,1)
     }
-    val candidate=if(manual){
-        Zone(label,type,door,(column.toIntOrNull()?:0)-1,(row.toIntOrNull()?:0)-1,
-            width.toIntOrNull()?:0,height.toIntOrNull()?:0)
-    }else automatic
+    val candidate=placements[door]?.copy(name=label,type=type)?:automatic
     val fits=candidate!=null&&LayoutGrid.fits(candidate,peers)
-    AlertDialog(onDismissRequest=close,title={Text(if(existing==null)"Nuevo compartimento" else "Editar compartimento")},
-        text={
-            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                Choice("Tipo",ZoneType.entries,type,{it.label}){type=it}
-                OutlinedTextField(name,{name=it.take(80)},Modifier.fillMaxWidth(),label={Text("Nombre")},
-                    placeholder={Text(LayoutGrid.defaultName(type,peers))},singleLine=true,isError=!validName)
-                Choice("Ubicación",listOf(false,true),door,{if(it)"Puerta" else "Interior"}){door=it}
-                TextButton(onClick={
-                    if(!manual&&automatic!=null){
-                        row=(automatic.y+1).toString();column=(automatic.x+1).toString()
-                        width=automatic.w.toString();height=automatic.h.toString()
+
+    ScreenDialog(close){
+        Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
+            Box(Modifier.fillMaxSize().screenInsets(),contentAlignment=Alignment.TopCenter){
+                Column(Modifier.widthIn(max=680.dp).fillMaxSize()){
+                    AppHeader(if(existing==null)"Nuevo compartimento" else "Editar compartimento",close)
+                    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(start=20.dp,end=20.dp,top=12.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                        OutlinedTextField(name,{name=it.take(80)},Modifier.fillMaxWidth(),label={Text("Nombre")},
+                            placeholder={Text(LayoutGrid.defaultName(type,peers))},singleLine=true,isError=!validName,
+                            supportingText=if(validName)null else ({Text("Elige un nombre distinto.")}))
+                        Choice("Tipo",ZoneType.entries,type,{it.label}){type=it}
+                        ActionFlow{
+                            FilterChip(!door,{door=false},label={Text("Interior")})
+                            FilterChip(door,{door=true},label={Text("Puerta")})
+                        }
+                        Text("Posición y tamaño",style=MaterialTheme.typography.titleLarge)
+                        ActionFlow{
+                            FilterChip(action==GridAction.MOVE,{action=GridAction.MOVE},label={Text("Mover")})
+                            FilterChip(action==GridAction.RESIZE,{action=GridAction.RESIZE},label={Text("Cambiar tamaño")})
+                            if(door in placements)TextButton(onClick={placements=placements-door}){Text("Restablecer")}
+                        }
+                        Text(when{
+                            candidate==null->"No queda espacio en esta zona."
+                            action==GridAction.MOVE->"Toca dónde empieza el compartimento."
+                            else->"Toca la esquina inferior derecha para ajustar el tamaño."
+                        },color=if(candidate==null)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        if(candidate!=null){
+                            Text("Tamaño: "+candidate.w+" × "+candidate.h+" celdas",style=MaterialTheme.typography.labelMedium)
+                        }
+                        PlacementGrid(candidate,peers.filter{it.door==door},action){zone->placements=placements+(door to zone)}
+                        Button(enabled=validName&&fits,modifier=Modifier.fillMaxWidth(),onClick={candidate?.let(save)}){
+                            Text(if(existing==null)"Añadir compartimento" else "Aplicar")
+                        }
                     }
-                    manual=!manual
-                }){Text(if(manual)"Ocultar posición y tamaño" else "Ajustar posición y tamaño")}
-                if(manual){
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        GridField("Fila",row,{row=it},Modifier.weight(1f))
-                        GridField("Columna",column,{column=it},Modifier.weight(1f))
-                    }
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        GridField("Ancho",width,{width=it},Modifier.weight(1f))
-                        GridField("Alto",height,{height=it},Modifier.weight(1f))
-                    }
-                    Text("Plano de "+LayoutGrid.HEIGHT+" filas por "+LayoutGrid.WIDTH+" columnas.",style=MaterialTheme.typography.bodySmall)
                 }
-                if(!validName||!fits)Text(
-                    if(!validName)"Elige un nombre distinto." else "El compartimento no cabe en esa posición.",
-                    color=MaterialTheme.colorScheme.error)
             }
-        },
-        confirmButton={TextButton(enabled=validName&&fits,onClick={candidate?.let(save)}){
-            Text(if(existing==null)"Añadir" else "Aplicar")
-        }},
-        dismissButton={TextButton(onClick=close){Text("Cancelar")}})
+        }
+    }
 }
 
-@Composable private fun GridField(label:String,value:String,change:(String)->Unit,modifier:Modifier){
-    OutlinedTextField(value,{change(it.filter(Char::isDigit).take(2))},modifier,
-        label={Text(label)},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number))
+@Composable private fun PlacementGrid(active:Zone?,occupied:List<Zone>,action:GridAction,change:(Zone)->Unit){
+    val scheme=MaterialTheme.colorScheme
+    fun Zone.covers(x:Int,y:Int)=x in this.x until this.x+w&&y in this.y until this.y+h
+
+    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp),color=scheme.surface,
+        border=BorderStroke(1.dp,scheme.outlineVariant)){
+        Column(Modifier.padding(8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+            repeat(LayoutGrid.HEIGHT){y->
+                Row(horizontalArrangement=Arrangement.spacedBy(3.dp)){
+                    repeat(LayoutGrid.WIDTH){x->
+                        val next=active?.let{
+                            if(action==GridAction.MOVE)it.copy(x=x,y=y) else it.copy(w=x-it.x+1,h=y-it.y+1)
+                        }
+                        val available=next!=null&&LayoutGrid.fits(next,occupied)
+                        val selected=active?.covers(x,y)==true
+                        val currentCorner=active!=null&&when(action){
+                            GridAction.MOVE->x==active.x&&y==active.y
+                            GridAction.RESIZE->x==active.x+active.w-1&&y==active.y+active.h-1
+                        }
+                        val neighbour=occupied.firstOrNull{it.covers(x,y)}
+                        val color=when{
+                            selected->scheme.primaryContainer
+                            neighbour!=null->scheme.surfaceVariant
+                            else->scheme.surfaceContainerLow
+                        }
+                        val shape=RoundedCornerShape(6.dp)
+                        Surface(Modifier.weight(1f).height(38.dp).clip(shape).selectable(
+                            selected=currentCorner,enabled=available,role=Role.Button,
+                            onClick={next?.let(change)}
+                        ).semantics{
+                            contentDescription=if(neighbour==null)"Fila "+(y+1)+", columna "+(x+1)
+                                else "Fila "+(y+1)+", columna "+(x+1)+", ocupada por "+neighbour.name
+                        },shape=shape,color=color,
+                            border=BorderStroke(if(currentCorner)2.dp else 1.dp,
+                                if(currentCorner)scheme.primary else scheme.outlineVariant)){
+                            Box(Modifier.padding(horizontal=4.dp),contentAlignment=Alignment.Center){
+                                if(currentCorner)Icon(
+                                    if(action==GridAction.MOVE)Icons.Default.OpenWith else Icons.Default.CropFree,
+                                    null,Modifier.size(19.dp),tint=scheme.onPrimaryContainer
+                                )
+                                else if(neighbour!=null&&neighbour.x==x&&neighbour.y==y){
+                                    Text(neighbour.name,maxLines=1,overflow=TextOverflow.Ellipsis,
+                                        style=MaterialTheme.typography.labelSmall,color=scheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -1,6 +1,5 @@
 package es.planidroid.app.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -113,12 +112,12 @@ private fun roleLabel(role:String)=when(role){"owner"->"Propio";"reader"->"Solo 
     var invite by remember{mutableStateOf<String?>(null)}
     val currentRemote=shared.find{it.id==remote}
     fun key(l:ShoppingList)=if(l.id==legacy.id)"" else l.id
-    SectionBack(selectedId!=null||remote!=null){selectedId=null;remote=null}
+    SectionBack(selectedId!=null||remote!=null,currentRemote?.title?:selected?.name){selectedId=null;remote=null}
     if(currentRemote!=null){
-        SharedShoppingDetail(currentRemote,access,{remote=null},{invite=currentRemote.id},{removeSharedList=currentRemote},{renameSharedList=currentRemote})
+        SharedShoppingDetail(currentRemote,access,{invite=currentRemote.id},{removeSharedList=currentRemote},{renameSharedList=currentRemote})
     }else if(selected!=null){
         val l=selected!!
-        ShoppingScreen(shopping.filter{it.listId==key(l)},history.filter{it.listId==key(l)},inventory,model,key(l),l.name,{selectedId=null},{if(uid=="local")online("compartir esta lista")else publish=l},removeList={removeList=l},renameList=if(l.id==legacy.id)null else ({renameList=l}))
+        ShoppingScreen(shopping.filter{it.listId==key(l)},history.filter{it.listId==key(l)},inventory,model,key(l),{if(uid=="local")online("compartir esta lista")else publish=l},removeList={removeList=l},renameList=if(l.id==legacy.id)null else ({renameList=l}))
     }else{
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){Text("Tus listas",Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium);FilledIconButton(onClick={create=true}){Icon(Icons.Outlined.Add,"Crear lista")}}
@@ -158,23 +157,30 @@ private fun roleLabel(role:String)=when(role){"owner"->"Propio";"reader"->"Solo 
     invite?.let{id->shared.find{it.id==id}?.let{s->CollectionInvite(s,access){invite=null}}}
 }
 
-@Composable private fun SharedShoppingDetail(s:SharedSpace,access:CollectionAccess,back:()->Unit,invite:()->Unit,removeList:()->Unit,renameList:()->Unit){
+@Composable private fun SharedShoppingDetail(s:SharedSpace,access:CollectionAccess,invite:()->Unit,removeList:()->Unit,renameList:()->Unit){
     val data=remember(s.id,s.version,s.body){decode<SharedShopping>(s.body)}
     val write=s.role in listOf("owner","editor","admin");val ctx=LocalContext.current
     var quick by remember(s.id){mutableStateOf("")};var scan by remember(s.id){mutableStateOf(false)};var editing by remember(s.id){mutableStateOf<Shopping?>(null)}
-    var recipes by remember{mutableStateOf(false)};var shoppingAi by remember{mutableStateOf(false)};var menu by remember{mutableStateOf(false)};var historyOpen by remember{mutableStateOf(false)}
+    var recipes by remember{mutableStateOf(false)};var shoppingAi by remember{mutableStateOf(false)};var menu by remember{mutableStateOf(false)};var historyOpen by rememberSaveable(s.id){mutableStateOf(false)}
     var selecting by remember(s.id){mutableStateOf(false)};var selectedIds by remember(s.id){mutableStateOf(emptySet<String>())};var confirmDelete by remember{mutableStateOf(false)}
-    var search by remember(s.id){mutableStateOf<String?>(null)}
+    var search by rememberSaveable(s.id){mutableStateOf<String?>(null)}
     var paste by remember(s.id){mutableStateOf(false)}
     val pending=data.items.filter{it.pending};val filtered=pending.filter{matchesShopping(it.name,search)}
     val visibleIds=filtered.map{it.id}.toSet();val selected=selectedIds.intersect(visibleIds)
     fun clear(){selecting=false;selectedIds=emptySet()}
     fun select(id:String){selecting=true;selectedIds=if(id in selectedIds)selectedIds-id else selectedIds+id}
+    SectionBack(selecting||search!=null||historyOpen,priority=10){
+        when{
+            selecting->clear()
+            search!=null->search=null
+            else->historyOpen=false
+        }
+    }
     fun update(next:SharedShopping){access.work(refresh=false){it.update(s,s.title,encode(next))}}
     fun buy(p:Shopping){val h=Purchase(shoppingId=p.id,name=p.name,quantity=p.quantity,unit=p.unit,routine=p.routine,icon=p.icon,quantitySpecified=p.quantitySpecified,referenceUrl=p.referenceUrl,referenceTitle=p.referenceTitle);update(data.copy(items=data.items.map{if(it.id==p.id)it.copy(pending=false)else it},history=(data.history+h).takeLast(100)))}
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){IconButton(onClick=back){Icon(Icons.Outlined.ArrowBack,"Volver")}
-            Column(Modifier.weight(1f)){Text(s.title,style=MaterialTheme.typography.titleLarge);Text(roleLabel(s.role)+" · "+pending.size+" pendientes",style=MaterialTheme.typography.labelMedium)}
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Text(roleLabel(s.role)+" · "+pending.size+" pendientes",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
             if(s.role=="owner")IconButton(onClick=invite){Icon(Icons.Outlined.Share,"Compartir")}
             Box{IconButton(onClick={menu=true}){Icon(Icons.Outlined.MoreVert,"Acciones")};DropdownMenu(menu,{menu=false}){DropdownMenuItem(text={Text("Buscar productos")},onClick={menu=false;search=""});if(write)DropdownMenuItem(text={Text("Pegar varios productos")},onClick={menu=false;paste=true});if(write)DropdownMenuItem(text={Text("Seleccionar productos")},onClick={menu=false;historyOpen=false;selecting=true});if(write)DropdownMenuItem(text={Text("Añadir con detalles")},onClick={menu=false;editing=Shopping(name="",unit="",quantitySpecified=false)});if(s.role=="owner")DropdownMenuItem(text={Text("Renombrar lista")},enabled=!access.busy,onClick={menu=false;renameList()});if(s.role=="owner")DropdownMenuItem(text={Text("Eliminar lista",color=MaterialTheme.colorScheme.error)},enabled=!access.busy,onClick={menu=false;removeList()})}}
         }
@@ -223,7 +229,7 @@ private data class HouseCard(val key:String,val title:String,val local:Home?,val
     }
     var selected by rememberSaveable(uid){mutableStateOf<String?>(null)}
     var localId by rememberSaveable(uid){mutableStateOf<String?>(null)}
-    var remote by remember(uid){mutableStateOf<String?>(null)}
+    var remote by rememberSaveable(uid){mutableStateOf<String?>(null)}
     var create by remember{mutableStateOf(false)}
     var createFurniture by remember{mutableStateOf(false)}
     var createLocalFurniture by remember{mutableStateOf(false)}
@@ -238,11 +244,14 @@ private data class HouseCard(val key:String,val title:String,val local:Home?,val
     val currentFurniture=remoteFurniture.find{it.id==remote}
     val localFurniture=if(current?.local!=null)furniture.filter{it.homeId==(if(current.local.id==legacy.id)"" else current.local.id)&&current.children.none{c->c.role=="owner"&&c.sourceId==it.id}}else emptyList()
     val currentLocal=localFurniture.find{it.id==localId}
-    SectionBack(selected!=null||remote!=null||localId!=null){when{remote!=null->remote=null;localId!=null->localId=null;else->selected=null}}
+    SectionBack(selected!=null||remote!=null||localId!=null,
+        currentFurniture?.title?:currentLocal?.name?:current?.title){
+        when{remote!=null->remote=null;localId!=null->localId=null;else->selected=null}
+    }
     val privateLists=lists.filter{l->access.spaces.none{it.kind=="shopping_list"&&it.role=="owner"&&it.sourceId==l.id}}.let{available->
         if(access.spaces.any{it.kind=="shopping_list"&&it.role=="owner"&&it.sourceId=="legacy-shopping"})available.ifEmpty{listOf(ShoppingList(id="inventory-restock-list",name="Reposición"))}else available+ShoppingList(id="",name="Mi compra")
     }
-    if(currentFurniture!=null)SharedFurnitureDetail(currentFurniture,access,{remote=null},{invite=currentFurniture.id},uid,model,privateLists,{removeShared=currentFurniture})
+    if(currentFurniture!=null)SharedFurnitureDetail(currentFurniture,access,{invite=currentFurniture.id},uid,model,privateLists,{removeShared=currentFurniture})
     else if(current!=null&&currentLocal!=null&&current.local!=null){
         key(currentLocal.id){InventoryScreen(listOf(currentLocal),inventory.filter{it.furnitureId==currentLocal.id},model,if(current.local.id==legacy.id)""else current.local.id,current.title,{localId=null},{f->if(uid=="local")online("compartir este mueble")else publishFurniture=f},privateLists,directId=currentLocal.id,moveTargets=localFurniture)}
     }else{
@@ -254,9 +263,8 @@ private data class HouseCard(val key:String,val title:String,val local:Home?,val
                 OnlineCollections(access,uid)
                 groups.filterNot{it.owned}.forEach{h->CollectionTile(h.title,h.children.size.toString()+" muebles disponibles",true,{selected=h.key}){Icon(Icons.Outlined.Home,null)}}
             }else{
-                TextButton(onClick={selected=null}){Text("‹ Casas")}
                 Row(verticalAlignment=Alignment.CenterVertically){
-                    Text(current.title,Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium)
+                    Text("Muebles",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
                     if(current.owned){
                         var actions by remember(current.key){mutableStateOf(false)}
                         Box {
@@ -346,7 +354,7 @@ private data class HouseCard(val key:String,val title:String,val local:Home?,val
     publishFurniture?.let{f->if(current?.local!=null)Confirm("Compartir solo "+f.name,"Se publicará exclusivamente este mueble y su contenido, sin fotos locales. El destinatario verá el nombre del hogar, pero no otros muebles. El original local se conserva como recuperación.",{publishFurniture=null},{val h=current.local;access.work{api->val s=api.publishFurniture(h,f,inventory);localId=null;remote=s.id;invite=s.id}})}
     invite?.let{id->access.spaces.find{it.id==id}?.let{s->CollectionInvite(s,access){invite=null}}}
 }
-@Composable private fun SharedFurnitureDetail(s:SharedSpace,access:CollectionAccess,back:()->Unit,invite:()->Unit,uid:String,model:PlanidroidModel,lists:List<ShoppingList>,removeFurniture:()->Unit){
+@Composable private fun SharedFurnitureDetail(s:SharedSpace,access:CollectionAccess,invite:()->Unit,uid:String,model:PlanidroidModel,lists:List<ShoppingList>,removeFurniture:()->Unit){
     val data=remember(s.id,s.version,s.body){decode<SharedFurniture>(s.body)}
     var inspect by remember(s.id){mutableStateOf(false)}
     val f=data.furniture;val write=s.role in listOf("owner","editor","admin")
@@ -359,8 +367,7 @@ private data class HouseCard(val key:String,val title:String,val local:Home?,val
     Column(Modifier.fillMaxSize()){
         if(write){val exhausted=data.items.filter(InventoryConsumption::pending);if(exhausted.isNotEmpty())Box(Modifier.padding(horizontal=16.dp,vertical=8.dp)){RestockBanner(exhausted,{i,recipe->restock=i to recipe},{old->if(!access.busy)update(data.copy(items=data.items.map{if(it.id==old.id&&InventoryConsumption.pending(it))it.copy(restockAmount=0.0)else it}))},!access.busy)}}
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start=16.dp,end=16.dp,top=12.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        TextButton(onClick=back){Text("‹ Muebles")}
-        Row(verticalAlignment=Alignment.CenterVertically){FurnitureGlyph(f.type,Modifier.size(50.dp));Column(Modifier.weight(1f).padding(start=8.dp)){Text(s.title,style=MaterialTheme.typography.titleLarge);Text(roleLabel(s.role),style=MaterialTheme.typography.bodySmall)};if(write){
+        Row(verticalAlignment=Alignment.CenterVertically){FurnitureGlyph(f.type,Modifier.size(50.dp));Column(Modifier.weight(1f).padding(start=8.dp)){Text(roleLabel(s.role),style=MaterialTheme.typography.bodyMedium)};if(write){
             var actions by remember(s.id){mutableStateOf(false)}
             Box{
                 IconButton(onClick={actions=true}){Icon(Icons.Outlined.MoreVert,"Opciones del mueble")}
