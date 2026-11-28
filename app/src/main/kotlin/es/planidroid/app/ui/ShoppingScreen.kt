@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
@@ -29,11 +30,11 @@ import es.planidroid.app.domain.*
 import java.time.*
 import java.time.format.DateTimeFormatter
 
-@Composable fun ShoppingScreen(shopping:List<Shopping>,history:List<Purchase>,inventory:List<Item>,model:PlanidroidModel,listId:String="",listName:String="Mi compra",back:()->Unit={},share:(()->Unit)?=null,removeList:(()->Unit)?=null,renameList:(()->Unit)?=null){
+@Composable fun ShoppingScreen(shopping:List<Shopping>,history:List<Purchase>,inventory:List<Item>,model:PlanidroidModel,listId:String="",share:(()->Unit)?=null,removeList:(()->Unit)?=null,renameList:(()->Unit)?=null){
     var paste by remember(listId){mutableStateOf(false)}
-    var search by remember(listId){mutableStateOf<String?>(null)}
+    var search by rememberSaveable(listId){mutableStateOf<String?>(null)}
     var scan by remember(listId){mutableStateOf(false)};var quick by remember(listId){mutableStateOf("")}
-    var view by remember(listId){mutableStateOf("Lista")};var edit by remember{mutableStateOf<Shopping?>(null)};var undo by remember{mutableStateOf<Purchase?>(null)}
+    var view by rememberSaveable(listId){mutableStateOf("Lista")};var edit by remember{mutableStateOf<Shopping?>(null)};var undo by remember{mutableStateOf<Purchase?>(null)}
     var selectedIds by remember(listId){mutableStateOf(emptySet<String>())};var selecting by remember(listId){mutableStateOf(false)};var confirmDelete by remember{mutableStateOf(false)}
     var recipes by remember{mutableStateOf(false)};var shoppingAi by remember{mutableStateOf(false)};var menu by remember{mutableStateOf(false)}
     val uid by model.scope.collectAsStateWithLifecycle()
@@ -42,11 +43,13 @@ import java.time.format.DateTimeFormatter
     val visibleIds=shown.map{it.id}.toSet();val selected=selectedIds.intersect(visibleIds)
     fun select(id:String){selecting=true;selectedIds=if(id in selectedIds)selectedIds-id else selectedIds+id}
     fun clear(){selecting=false;selectedIds=emptySet()}
+    SectionBack(selecting||search!=null||view!="Lista",priority=10){
+        when{selecting->clear();search!=null->search=null;else->view="Lista"}
+    }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=24.dp),
         verticalArrangement=Arrangement.spacedBy(6.dp)){
         item{Row(verticalAlignment=Alignment.CenterVertically){
-            IconButton(onClick=back){Icon(Icons.Default.ArrowBack,"Volver a listas")}
-            Column(Modifier.weight(1f)){Text(listName,style=MaterialTheme.typography.titleLarge);Text(pending.size.toString()+" pendientes",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+            Text(pending.size.toString()+" pendientes",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
             if(share!=null)IconButton(onClick=share){Icon(Icons.Default.Share,"Compartir")}
             Box{IconButton(onClick={menu=true}){Icon(Icons.Default.MoreVert,"Acciones de lista")};DropdownMenu(menu,{menu=false}){
                 DropdownMenuItem(text={Text("Añadir con detalles")},onClick={menu=false;edit=Shopping(name="",unit="",listId=listId,quantitySpecified=false)})

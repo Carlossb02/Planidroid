@@ -64,9 +64,11 @@ import kotlinx.coroutines.launch
     val preview=proposal
     LaunchedEffect(preview){if(preview!=null)listState.scrollToItem(0)}
     LaunchedEffect(tasks,sessions,external){if(!submitted)reset()}
-    ScreenDialog({if(!submitted)close()}){
+    fun backStep(){if(!submitted){if(preview==null)close() else reset()}}
+    ScreenDialog(::backStep,dockEnabled=!submitted){
         Surface(Modifier.fillMaxSize()){
             Column(Modifier.fillMaxSize().screenInsets().padding(horizontal=4.dp)){
+            AppHeader("Planificar agenda",if(submitted)null else ::backStep)
             LazyColumn(Modifier.weight(1f),state=listState,contentPadding=PaddingValues(start=16.dp,end=16.dp,top=12.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 if(preview==null){
                 item{
@@ -196,7 +198,7 @@ import kotlinx.coroutines.launch
                         if(error.isNotBlank())Text(error,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
                         ActionFlow{
                             TextButton(enabled=!submitted,onClick={if(preview==null)close()else reset()}){
-                                Text(if(preview==null)"Cerrar" else "Ajustar")
+                                Text(if(preview==null)"Cancelar" else "Ajustar")
                             }
                             if(submitted)CircularProgressIndicator(Modifier.size(24.dp))
                             if(preview!=null)Button(enabled=preview.blocks.isNotEmpty()&&!aiBusy&&!submitted,onClick={

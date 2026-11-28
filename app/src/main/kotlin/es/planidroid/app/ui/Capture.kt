@@ -34,6 +34,8 @@ import kotlinx.coroutines.launch
     var consent by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var connect by remember{mutableStateOf(false)}
+    fun backToText(){draft=null;questions=emptyList();answers=emptyMap();submitted=false;error=""}
+    SectionBack(draft!=null&&!busy&&!submitted,"Revisar tareas",priority=10,action=::backToText)
     fun localDraft(afterError:Boolean=false){
         val parsed=CaptureParser.parse(input.trim())
         if(parsed.isEmpty())return
@@ -71,7 +73,7 @@ import kotlinx.coroutines.launch
                     OutlinedTextField(input,{input=it.take(16000)},Modifier.fillMaxWidth().heightIn(min=160.dp),shape=RoundedCornerShape(24.dp),minLines=5,enabled=!busy)
                     if(input.isNotBlank())TextButton(onClick={localDraft()},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Interpretar sin Gemini")}
                     else TextButton(onClick={manual(if(input.isBlank())Task(title="")else CaptureParser.parse(input.trim().replace(Regex("\\s*\\n\\s*")," ")).firstOrNull()?.let{it.copy(description=input.trim())}?:Task(title=input.trim().take(180)))},enabled=!busy,modifier=Modifier.fillMaxWidth()){Icon(Icons.Default.Edit,null);Spacer(Modifier.width(8.dp));Text("Editar manualmente")}
-                    Button(onClick={if(!AiConfig.configured(context,uid))connect=true else consent=true},enabled=input.isNotBlank()&&!busy,modifier=Modifier.fillMaxWidth().height(56.dp),shape=RoundedCornerShape(18.dp)) { Icon(Icons.Default.AutoAwesome,null); Spacer(Modifier.width(10.dp)); Text(if(busy)"Organizando…" else "Organizar con Gemini") }
+                    Button(onClick={if(!AiConfig.configured(context,uid))connect=true else consent=true},enabled=input.isNotBlank()&&!busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(18.dp)) { Icon(Icons.Default.AutoAwesome,null); Spacer(Modifier.width(10.dp)); Text(if(busy)"Organizando…" else "Organizar con Gemini") }
                     if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
                 } else {
@@ -114,12 +116,11 @@ import kotlinx.coroutines.launch
                     val valid=questions.isEmpty()&&!submitted&&tasks.isNotEmpty()&&tasks.all{it.title.isNotBlank()&&(it.category!=Category.DEADLINE||it.due.isNotBlank())&&(it.due.isBlank()||runCatching{java.time.LocalDate.parse(it.due)}.isSuccess)}
                     val shouldPlan=tasks.size==1&&tasks.first().let{it.due.isNotBlank()||it.minutes>0||it.planHints.minutesPerTopic>0}
                     if(shouldPlan){
-                        Button(enabled=valid,onClick={submitted=true;val t=tasks.first();plan(if(t.minutes==0&&t.phases.isEmpty())t.copy(minutes=t.planHints.suggestedMinutes)else t)},modifier=Modifier.fillMaxWidth().height(56.dp)){Text("Crear mi planificación")}
+                        Button(enabled=valid,onClick={val t=tasks.first();plan(if(t.minutes==0&&t.phases.isEmpty())t.copy(minutes=t.planHints.suggestedMinutes)else t)},modifier=Modifier.fillMaxWidth().height(56.dp)){Text("Crear mi planificación")}
                         TextButton(enabled=valid,onClick={submitted=true;save(tasks)},modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Guardar solo la tarea")}
                     }else{
                         Button(enabled=valid,onClick={submitted=true;save(tasks)},modifier=Modifier.fillMaxWidth().height(56.dp)){Text(if(tasks.size==1)"Guardar tarea" else "Guardar "+tasks.size+" tareas")}
                     }
-                    TextButton(onClick={draft=null;questions=emptyList();answers=emptyMap();submitted=false;error=""},modifier=Modifier.align(Alignment.CenterHorizontally)){Text("Volver al texto")}
                 }
             }
         }

@@ -34,14 +34,12 @@ internal fun isAllDayEvent(session:Session,zone:ZoneId=ZoneId.systemDefault()):B
     session.calendarTitle.isNotBlank() && session.end>session.start &&
         listOf(session.start,session.end).all{Instant.ofEpochMilli(it).atZone(zone).toLocalTime()==LocalTime.MIDNIGHT}
 
-@Composable fun CalendarScreen(tasks:List<Task>,sessions:List<Session>,edit:(Task)->Unit,save:(Session)->Unit,delete:(Session)->Unit,plan:()->Unit,addEvent:(LocalDate)->Unit={},importFile:()->Unit={},openEvent:(Session)->Unit={},focusDay:String?=null,consumeFocus:()->Unit={}){
+@Composable fun CalendarScreen(tasks:List<Task>,sessions:List<Session>,edit:(Task)->Unit,plan:()->Unit,addEvent:(LocalDate)->Unit={},importFile:()->Unit={},openEvent:(Session)->Unit={},focusDay:String?=null,consumeFocus:()->Unit={}){
     var dateText by rememberSaveable{mutableStateOf(LocalDate.now().toString())}
     val date=LocalDate.parse(dateText)
     val initialView=LocalViewPreferences.current.calendar
     var mode by rememberSaveable(initialView){mutableStateOf(initialView)}
     LaunchedEffect(focusDay){if(focusDay!=null){dateText=focusDay;mode="Día";consumeFocus()}}
-    var selectedId by rememberSaveable{mutableStateOf<String?>(null)}
-    val selected=sessions.find{it.id==selectedId}
     val taskMap=remember(tasks){tasks.associateBy{it.id}}
     val events=remember(sessions,tasks){
         sessions.filter{it.end>it.start&&taskMap.containsKey(it.taskId)}.map{s->val t=taskMap[s.taskId];AgendaEvent("s:"+s.id,s.start,s.end,if(s.isBreak)"Descanso" else s.calendarTitle.ifBlank{t?.title.orEmpty()},s,t)}
@@ -49,11 +47,9 @@ internal fun isAllDayEvent(session:Session,zone:ZoneId=ZoneId.systemDefault()):B
     val week=date.minusDays((date.dayOfWeek.value-1).toLong())
     val zone=ZoneId.systemDefault()
     val days=if(mode=="Semana")(0L..6L).map{week.plusDays(it)}else listOf(date)
-    fun choose(d:LocalDate){dateText=d.toString();mode="Día";selectedId=null}
-    fun navigate(delta:Long){dateText=when(mode){"Semana"->date.plusWeeks(delta);"Mes"->date.plusMonths(delta);else->date.plusDays(delta)}.toString();selectedId=null}
-    fun open(event:AgendaEvent){
-        if(event.session.calendarTitle.isNotBlank())openEvent(event.session) else selectedId=event.session.id
-    }
+    fun choose(d:LocalDate){dateText=d.toString();mode="Día"}
+    fun navigate(delta:Long){dateText=when(mode){"Semana"->date.plusWeeks(delta);"Mes"->date.plusMonths(delta);else->date.plusDays(delta)}.toString()}
+    fun open(event:AgendaEvent){openEvent(event.session)}
     val eventAnchors=sessions.filter{it.calendarTitle.isNotBlank()}.map{it.taskId}.toSet()
     val due=tasks.filter{it.id !in eventAnchors&&it.due==date.toString()&&it.status !in listOf(Status.DONE,Status.ARCHIVED)}
     var openDue by remember(date){mutableStateOf(false)}
@@ -153,7 +149,6 @@ internal fun isAllDayEvent(session:Session,zone:ZoneId=ZoneId.systemDefault()):B
         text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){
             due.forEach{task->TextButton(onClick={openDue=false;edit(task)}){Text(task.title)}}
         }},confirmButton={TextButton(onClick={openDue=false}){Text("Cerrar")}})
-    selected?.let{s->SessionDetails(s,taskMap[s.taskId],sessions,tasks,{selectedId=null},{v->save(v);selectedId=null},{delete(s);selectedId=null},{t->selectedId=null;edit(t)})}
 }
 @Composable private fun eventBackground(e:AgendaEvent)=if(e.session.isBreak==true)MaterialTheme.colorScheme.surfaceVariant else soft(if(e.session.calendarTitle.isNotBlank())Lilac else taskColor(e.task),if(e.session.done==true).13f else .34f)
 @Composable private fun eventAccent(e:AgendaEvent)=if(e.session.isBreak==true)MaterialTheme.colorScheme.outline else if(e.session.calendarTitle.isNotBlank())Lilac else taskColor(e.task)

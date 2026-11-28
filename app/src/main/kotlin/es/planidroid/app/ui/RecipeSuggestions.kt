@@ -7,7 +7,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,7 +55,7 @@ internal fun readRecipes(body:org.json.JSONObject,source:String):List<SavedRecip
     }
 }
 
-@Composable fun RecipeSuggestions(uid:String,ingredients:List<Shopping>,listId:String,close:()->Unit,add:(List<Shopping>)->Unit,dishName:String=""){
+@Composable fun RecipeSuggestions(uid:String,ingredients:List<Shopping>,listId:String,close:()->Unit,add:(List<Shopping>)->Unit,dishName:String="",dismissOnAdd:Boolean=true){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope();val library=LocalRecipeLibrary.current
     var request by remember{mutableStateOf("")}
     var search by remember{mutableStateOf("")}
@@ -108,17 +107,15 @@ internal fun readRecipes(body:org.json.JSONObject,source:String):List<SavedRecip
     val matching=if(dishName.isBlank())emptyList()else RecipeBook.matches(dishName,library.recipes)
     val shown=library.recipes.filter{search.isBlank()||InventoryConsumption.fold(it.title).contains(InventoryConsumption.fold(search))}.sortedByDescending{it.updatedAt}
     val valid=selected.all{i->amounts[i].isNullOrBlank()||amounts[i]?.replace(',','.')?.toDoubleOrNull()?.let{it.isFinite()&&it>0&&it<=100000}==true}
-    ScreenDialog({if(!busy)back()}){
+    ScreenDialog({if(!busy)back()},dockEnabled=!busy){
         Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
             Box(Modifier.fillMaxSize().screenInsets(),contentAlignment=Alignment.TopCenter){
                 Column(Modifier.widthIn(max=760.dp).fillMaxSize()){
-                    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                        IconButton(enabled=!busy,onClick=::back){Icon(if(recipe==null)Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,"Volver")}
-                        Text(if(recipe==null)"Mis recetas" else if(picking)"Ingredientes para la compra" else "Receta",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                        if(recipe!=null)IconButton(enabled=!busy,onClick={editor=recipe}){Icon(Icons.Default.Edit,"Editar receta")}
-
-                    }
-                    HorizontalDivider()
+                    AppHeader(if(recipe==null)"Mis recetas" else if(picking)"Ingredientes para la compra" else "Receta",
+                    if(busy)null else ::back){
+                    if(recipe!=null&&!picking)IconButton(enabled=!busy,onClick={editor=recipe}){Icon(Icons.Default.Edit,"Editar receta")}
+                }
+                HorizontalDivider()
                     key(recipe?.id,picking){
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,top=16.dp,bottom=32.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                             if(recipe==null){
@@ -219,7 +216,7 @@ internal fun readRecipes(body:org.json.JSONObject,source:String):List<SavedRecip
                                         listId=listId,quantitySpecified=!amounts[i].isNullOrBlank(),icon=guessIcon(item.name)
                                     )
                                 }
-                                add(products);close()
+                                add(products);if(dismissOnAdd)close()
                             },modifier=Modifier.fillMaxWidth()){
                                 Icon(Icons.Default.AddShoppingCart,null)
                                 Spacer(Modifier.width(8.dp))
@@ -291,10 +288,10 @@ private data class IngredientForm(val id:String=newId(),val name:String="",val q
     fun update(row:IngredientForm){items=items.map{if(it.id==row.id)row else it}}
     val count=servings.ifBlank{"0"}.toIntOrNull()
     val valid=title.isNotBlank()&&count!=null&&count in 0..100&&items.any{it.name.isNotBlank()}&&items.all{it.name.isBlank()||it.quantity.isBlank()||it.quantity.replace(',','.').toDoubleOrNull()?.let{n->n.isFinite()&&n>0&&n<=100000}==true}
-    ScreenDialog({if(!busy)close()}){
+    ScreenDialog({if(!busy)close()},dockEnabled=!busy){
         Surface(Modifier.fillMaxSize()){
             Column(Modifier.fillMaxSize().screenInsets().padding(horizontal=4.dp)){
-                Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){IconButton(enabled=!busy,onClick=close){Icon(Icons.Default.Close,"Cerrar")};Text(if(initial.title.isBlank())"Nueva receta"else "Editar receta",style=MaterialTheme.typography.titleLarge)}
+                AppHeader(if(initial.title.isBlank())"Nueva receta" else "Editar receta",if(busy)null else close)
                 HorizontalDivider()
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start=16.dp,end=16.dp,top=16.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                     Field(title,{title=it.take(180)},"Nombre")

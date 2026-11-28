@@ -85,7 +85,7 @@ class ReadAndOrganizeTest {
         compose.onNodeWithText("Mañana").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("En 2 días").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Vencimientos").assertDoesNotExist()
-        compose.onNodeWithText("Gemini").assertDoesNotExist()
+        compose.onNodeWithText("Gemini").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Recetario").performScrollTo().performClick()
         compose.runOnIdle{assertTrue(recipeOpened)}
     }

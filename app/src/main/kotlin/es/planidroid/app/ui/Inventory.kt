@@ -3,7 +3,6 @@ package es.planidroid.app.ui
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -49,13 +48,15 @@ fun illustration(type:FurnitureType)=when(type){FurnitureType.FRIDGE->R.drawable
     var contentQuery by rememberSaveable(directId){mutableStateOf<String?>(null)}
     var consume by remember(uid){mutableStateOf<Item?>(null)};var restock by remember(uid){mutableStateOf<Pair<Item,Boolean>?>(null)}
     var query by remember{mutableStateOf("")};var selected by remember(directId){mutableStateOf(directId)};var editing by remember{mutableStateOf<Furniture?>(null)};var itemEdit by remember{mutableStateOf<Item?>(null)};var removeFurniture by remember{mutableStateOf<Furniture?>(null)};var removeItem by remember{mutableStateOf<Item?>(null)};var zoneEdit by remember{mutableStateOf(false)};var showPhoto by remember{mutableStateOf(false)};var scan by remember{mutableStateOf(false)}
-    BackHandler(selected!=null&&directId==null){selected=null}
+    SectionBack((selected!=null&&directId==null)||contentQuery!=null,priority=10){
+        if(contentQuery!=null)contentQuery=null else selected=null
+    }
     val f=furniture.find{it.id==selected};val soon=LocalDate.now().plusDays(preferences.expiryDays.toLong()).toString();val expiring=inventory.filter{it.amount>0&&it.expiry.isNotBlank()&&it.expiry<=soon}.sortedBy{it.expiry}
     val exhausted=inventory.filter{InventoryConsumption.pending(it)&&(f==null||it.furnitureId==f.id)}
     Column(Modifier.fillMaxSize()){
         LazyColumn(Modifier.weight(1f).fillMaxWidth(),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=12.dp,bottom=28.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
         if(exhausted.isNotEmpty())item{RestockBanner(exhausted,{i,recipe->restock=i to recipe},{model.dismissRestock(it)})}
-        if(f==null){item{TextButton(onClick=back){Text("‹ Casas")};Section(homeName);Field(query,{query=it},"Buscar en casa");Button(onClick={editing=Furniture(name="",type=FurnitureType.FRIDGE,homeId=homeId)}){Icon(Icons.Default.Add,null);Text(" Añadir mueble")};if(expiring.isNotEmpty()&&query.isBlank())GlassCard(tint=Peach){Text("Caducidad próxima",style=MaterialTheme.typography.titleMedium);expiring.take(5).forEach{i->TextButton(onClick={selected=i.furnitureId}){Text("${i.name} · ${i.expiry}")}}}};items(furniture.filter{m->query.isBlank()||listOf(m.name,m.room,m.type.label).any{it.contains(query,true)}||inventory.any{it.furnitureId==m.id&&it.name.contains(query,true)}},key={it.id}){m->GlassCard(Modifier.clickable{selected=m.id},Mint){Row(verticalAlignment=Alignment.CenterVertically){if(m.photo.isNotBlank())LocalPhoto(m.photo,Modifier.size(90.dp))else FurnitureGlyph(m.type,Modifier.size(58.dp));Column(Modifier.weight(1f)){Text(m.name,style=MaterialTheme.typography.titleLarge);Text(m.room.ifBlank{m.type.label});Text("${inventory.count{it.furnitureId==m.id}} elementos",style=MaterialTheme.typography.labelMedium)};Icon(Icons.Default.ChevronRight,null)};if(query.isNotBlank())inventory.filter{it.furnitureId==m.id&&it.name.contains(query,true)}.forEach{Text("${it.name} · ${it.compartment}")}}}}
+        if(f==null){item{Section(homeName);Field(query,{query=it},"Buscar en casa");Button(onClick={editing=Furniture(name="",type=FurnitureType.FRIDGE,homeId=homeId)}){Icon(Icons.Default.Add,null);Text(" Añadir mueble")};if(expiring.isNotEmpty()&&query.isBlank())GlassCard(tint=Peach){Text("Caducidad próxima",style=MaterialTheme.typography.titleMedium);expiring.take(5).forEach{i->TextButton(onClick={selected=i.furnitureId}){Text("${i.name} · ${i.expiry}")}}}};items(furniture.filter{m->query.isBlank()||listOf(m.name,m.room,m.type.label).any{it.contains(query,true)}||inventory.any{it.furnitureId==m.id&&it.name.contains(query,true)}},key={it.id}){m->GlassCard(Modifier.clickable{selected=m.id},Mint){Row(verticalAlignment=Alignment.CenterVertically){if(m.photo.isNotBlank())LocalPhoto(m.photo,Modifier.size(90.dp))else FurnitureGlyph(m.type,Modifier.size(58.dp));Column(Modifier.weight(1f)){Text(m.name,style=MaterialTheme.typography.titleLarge);Text(m.room.ifBlank{m.type.label});Text("${inventory.count{it.furnitureId==m.id}} elementos",style=MaterialTheme.typography.labelMedium)};Icon(Icons.Default.ChevronRight,null)};if(query.isNotBlank())inventory.filter{it.furnitureId==m.id&&it.name.contains(query,true)}.forEach{Text("${it.name} · ${it.compartment}")}}}}
         else {
             val content=inventory.filter{it.furnitureId==f.id}
             val zones=LayoutGrid.zones(f)
@@ -63,13 +64,10 @@ fun illustration(type:FurnitureType)=when(type){FurnitureType.FRIDGE->R.drawable
             item {
                 Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                        IconButton(onClick={if(directId!=null)back()else{selected=null}}){
-                            Icon(Icons.Default.ArrowBack,"Volver a muebles")
-                        }
                         FurnitureGlyph(f.type,Modifier.size(42.dp))
                         Column(Modifier.weight(1f)){
-                            Text(f.name,style=MaterialTheme.typography.titleLarge)
-                            Text(f.room.ifBlank{f.type.label},style=MaterialTheme.typography.bodySmall)
+                            if(directId==null)Text(f.name,style=MaterialTheme.typography.titleMedium)
+                            Text(f.room.ifBlank{f.type.label},style=MaterialTheme.typography.bodyMedium)
                         }
                         Box {
                             IconButton(onClick={menu=true}){Icon(Icons.Default.MoreVert,"Opciones del mueble")}

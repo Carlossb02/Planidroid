@@ -14,11 +14,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import es.planidroid.app.domain.*
 
-@Composable fun TaskList(tasks:List<Task>,edit:(Task)->Unit,add:()->Unit,delete:(Task)->Unit,changeStatus:(Task,Status)->Unit){
+@Composable fun TaskList(tasks:List<Task>,edit:(Task)->Unit,add:()->Unit,delete:(Task)->Unit,changeStatus:(Task,Status)->Unit,projects:(()->Unit)?=null){
     var query by rememberSaveable{mutableStateOf("")};var filter by rememberSaveable{mutableStateOf("Pendientes")}
     var filtersOpen by remember{mutableStateOf(false)}
     var showSearch by rememberSaveable{mutableStateOf(false)}
     var remove by remember{mutableStateOf<Task?>(null)}
+    SectionBack(showSearch,priority=10){showSearch=false;query=""}
     val shown=tasks.filter{t->(query.isBlank()||listOf(t.title,t.description,t.tags.joinToString()).any{it.contains(query,true)})&&when(filter){"Pendientes"->t.status !in listOf(Status.DONE,Status.ARCHIVED);"Completadas"->t.status==Status.DONE;"Archivadas"->t.status==Status.ARCHIVED;"Atrasadas"->t.status !in listOf(Status.DONE,Status.ARCHIVED)&&t.due.isNotBlank()&&t.due<java.time.LocalDate.now().toString();"Todas"->true;else->t.category.label==filter&&t.status!=Status.ARCHIVED}}.sortedWith(compareBy<Task>{it.due.ifBlank{"9999"}}.thenByDescending{it.priority.ordinal})
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{
@@ -35,7 +36,14 @@ import es.planidroid.app.domain.*
                 IconButton(onClick={showSearch=!showSearch;if(!showSearch)query=""}){
                     Icon(if(showSearch)Icons.Default.Close else Icons.Default.Search,if(showSearch)"Cerrar búsqueda" else "Buscar tareas")
                 }
-                FilledTonalIconButton(onClick=add){Icon(Icons.Default.Add,"Añadir tarea")}
+            }
+            ActionFlow{
+                FilledTonalButton(onClick=add){
+                    Icon(Icons.Default.Add,null);Spacer(Modifier.width(8.dp));Text("Añadir tarea")
+                }
+                if(projects!=null)TextButton(onClick=projects){
+                    Icon(Icons.Default.FolderOpen,null);Spacer(Modifier.width(8.dp));Text("Proyectos")
+                }
             }
             if(showSearch)OutlinedTextField(query,{query=it.take(180)},Modifier.fillMaxWidth(),singleLine=true,label={Text("Buscar tareas")})
             if(shown.isEmpty())Text("No hay tareas en esta vista.",color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=12.dp))

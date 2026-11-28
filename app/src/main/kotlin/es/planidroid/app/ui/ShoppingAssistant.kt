@@ -100,13 +100,10 @@ fun ShoppingAssistant(
         }
     }
 
-    ScreenDialog(close) {
+    ScreenDialog(close,dockEnabled=!busy) {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().screenInsets().padding(horizontal=4.dp)) {
-                Row(Modifier.padding(12.dp), verticalAlignment=Alignment.CenterVertically) {
-                    IconButton(onClick=close) { Icon(Icons.Default.Close, "Cerrar") }
-                    Text("Preguntar a Gemini", style=MaterialTheme.typography.titleLarge)
-                }
+                AppHeader("Preguntar a Gemini",close)
                 HorizontalDivider()
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement=Arrangement.spacedBy(12.dp)) {
