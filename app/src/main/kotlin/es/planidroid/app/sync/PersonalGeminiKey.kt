@@ -40,6 +40,7 @@ object PersonalGeminiKey {
         val out=file(ctx,uid);val stream=out.startWrite()
         try{stream.write(byteArrayOf(cipher.iv.size.toByte()));stream.write(cipher.iv);stream.write(bytes);out.finishWrite(stream)}
         catch(e:Exception){out.failWrite(stream);throw e}
+        AiConfig.resetModels(uid)
         ServiceHealth.mark(ctx,uid,"gemini",false)
     }
     @Synchronized fun load(ctx:Context,uid:String):String{
@@ -53,5 +54,5 @@ object PersonalGeminiKey {
         return try{plain.toString(Charsets.UTF_8)}finally{plain.fill(0)}
     }
     fun configured(ctx:Context,uid:String)=uid!="local"&&runCatching{file(ctx,uid).baseFile.exists()&&store().containsAlias(alias(uid))}.getOrDefault(false)
-    @Synchronized fun remove(ctx:Context,uid:String){if(uid=="local")return;file(ctx,uid).delete();store().deleteEntry(alias(uid));ServiceHealth.mark(ctx,uid,"gemini",false)}
+    @Synchronized fun remove(ctx:Context,uid:String){if(uid=="local")return;file(ctx,uid).delete();store().deleteEntry(alias(uid));AiConfig.resetModels(uid);ServiceHealth.mark(ctx,uid,"gemini",false)}
 }

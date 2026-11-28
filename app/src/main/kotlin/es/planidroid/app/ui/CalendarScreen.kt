@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -34,6 +35,7 @@ internal fun isAllDayEvent(session:Session,zone:ZoneId=ZoneId.systemDefault()):B
     session.calendarTitle.isNotBlank() && session.end>session.start &&
         listOf(session.start,session.end).all{Instant.ofEpochMilli(it).atZone(zone).toLocalTime()==LocalTime.MIDNIGHT}
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable fun CalendarScreen(tasks:List<Task>,sessions:List<Session>,edit:(Task)->Unit,plan:()->Unit,addEvent:(LocalDate)->Unit={},importFile:()->Unit={},openEvent:(Session)->Unit={},focusDay:String?=null,consumeFocus:()->Unit={}){
     var dateText by rememberSaveable{mutableStateOf(LocalDate.now().toString())}
     val date=LocalDate.parse(dateText)
@@ -54,19 +56,27 @@ internal fun isAllDayEvent(session:Session,zone:ZoneId=ZoneId.systemDefault()):B
     val due=tasks.filter{it.id !in eventAnchors&&it.due==date.toString()&&it.status !in listOf(Status.DONE,Status.ARCHIVED)}
     var openDue by remember(date){mutableStateOf(false)}
     var actions by remember{mutableStateOf(false)}
+    var datePicker by remember{mutableStateOf(false)}
+    val today=LocalDate.now()
     val modes=listOf("Día","Semana","Mes","Agenda")
     BoxWithConstraints(Modifier.fillMaxSize()){
     val compactHeight=maxHeight<340.dp
     Column(Modifier.fillMaxSize().padding(horizontal=12.dp)){
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-            Text(monthLabel(date),style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
+            TextButton(onClick={datePicker=true},modifier=Modifier.weight(1f).semantics{contentDescription="Ir a fecha"},
+                contentPadding=PaddingValues(horizontal=4.dp)){
+                Icon(Icons.Default.DateRange,null,Modifier.size(17.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if(mode=="Mes"||mode=="Semana")monthLabel(date) else dayLabel(date),
+                    Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=TextOverflow.Ellipsis)
+            }
             IconButton(onClick={navigate(-1)}){Icon(Icons.Default.ChevronLeft,"Anterior")}
             IconButton(onClick={navigate(1)}){Icon(Icons.Default.ChevronRight,"Siguiente")}
             if(compactHeight){
                 Box{
                     IconButton(onClick={actions=true}){Icon(Icons.Default.MoreVert,"Opciones del calendario")}
                     DropdownMenu(actions,{actions=false}){
-                        DropdownMenuItem(text={Text("Hoy")},onClick={actions=false;dateText=LocalDate.now().toString()})
+                        DropdownMenuItem(text={Text("Hoy")},onClick={actions=false;dateText=today.toString()})
                         modes.forEach{view->
                             DropdownMenuItem(text={Text(view)},onClick={actions=false;mode=view},
                                 leadingIcon=if(mode==view)({Icon(Icons.Default.Check,null)})else null)
@@ -78,7 +88,7 @@ internal fun isAllDayEvent(session:Session,zone:ZoneId=ZoneId.systemDefault()):B
                         if(due.isNotEmpty())DropdownMenuItem(text={Text("Vencimientos")},onClick={actions=false;openDue=true})
                     }
                 }
-            }else TextButton(onClick={dateText=LocalDate.now().toString()}){Text("Hoy")}
+            }else TextButton(onClick={dateText=today.toString()}){Text("Hoy")}
         }
         if(!compactHeight){
             ActionFlow{modes.forEach{view->FilterChip(selected=mode==view,onClick={mode=view},label={Text(view)})}}
@@ -98,19 +108,13 @@ internal fun isAllDayEvent(session:Session,zone:ZoneId=ZoneId.systemDefault()):B
                 repeat((offset+date.lengthOfMonth()+6)/7){w->
                     Row(horizontalArrangement=Arrangement.spacedBy(3.dp)){repeat(7){c->
                         val n=w*7+c-offset+1
-                        Box(Modifier.weight(1f).height(65.dp)){
-                            if(n in 1..date.lengthOfMonth()){
-                                val d=first.withDayOfMonth(n);val bounds=TimelineLayout.bounds(d,zone)
-                                val visible=events.filter{it.start<bounds.end&&it.end>bounds.start}
-                                val deadline=tasks.any{it.id !in eventAnchors&&it.due==d.toString()&&it.status !in listOf(Status.DONE,Status.ARCHIVED)}
-                                Surface(Modifier.fillMaxSize().clickable{choose(d)},shape=RoundedCornerShape(10.dp),color=if(d==date)soft(Blue,.20f)else MaterialTheme.colorScheme.surface){
-                                    Column(Modifier.padding(5.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-                                        Text(n.toString()+(if(deadline)" •" else ""),style=MaterialTheme.typography.labelLarge)
-                                        visible.take(3).forEach{e->Box(Modifier.fillMaxWidth().height(5.dp).background(if(e.session.isBreak==true)MaterialTheme.colorScheme.outline else if(e.session.calendarTitle.isNotBlank())Lilac else taskColor(e.task),RoundedCornerShape(3.dp)))}
-                                        if(visible.size>3)Text("+"+(visible.size-3),style=MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
+                        if(n !in 1..date.lengthOfMonth())Spacer(Modifier.weight(1f).height(50.dp))
+                        else{
+                            val d=first.withDayOfMonth(n)
+                            val bounds=TimelineLayout.bounds(d,zone)
+                            val visible=events.filter{it.start<bounds.end&&it.end>bounds.start}
+                            val deadline=tasks.any{it.id !in eventAnchors&&it.due==d.toString()&&it.status !in listOf(Status.DONE,Status.ARCHIVED)}
+                            CalendarDayCell(d,date,today,visible,deadline,Modifier.weight(1f)){choose(d)}
                         }
                     }}
                 }
@@ -121,11 +125,12 @@ internal fun isAllDayEvent(session:Session,zone:ZoneId=ZoneId.systemDefault()):B
                 val visible=events.filter{it.end>first}.sortedBy{it.start}
                 if(visible.isEmpty())item{Text("No hay eventos próximos.",modifier=Modifier.padding(16.dp))}
                 visible.groupBy{maxOf(date,sessionDate(it.start))}.forEach{(day,group)->
-                    item{Text(dayLabel(day),style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=8.dp))}
+                    item{
+                        val heading=if(day==today||day==today.plusDays(1))agendaDistance(day,today)+" · "+dayLabel(day) else dayLabel(day)
+                        Text(heading,style=MaterialTheme.typography.titleMedium,modifier=Modifier.padding(top=8.dp))
+                    }
                     items(group,key={it.id}){e->
-                        Surface(Modifier.fillMaxWidth().clickable{open(e)},shape=RoundedCornerShape(14.dp),color=eventBackground(e)){
-                            Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){Text(if(isAllDayEvent(e.session))"Día" else time(e.start),Modifier.width(55.dp));Column(Modifier.weight(1f)){Text(e.title,style=MaterialTheme.typography.titleMedium);Text(if(isAllDayEvent(e.session))"Todo el día" else time(e.start)+" – "+time(e.end),style=MaterialTheme.typography.bodySmall)}}
-                        }
+                        AgendaEntryCard(e.session,e.task,today,showDay=false){open(e)}
                     }
                 }
             }
@@ -145,11 +150,47 @@ internal fun isAllDayEvent(session:Session,zone:ZoneId=ZoneId.systemDefault()):B
         }
     }
     }
+    if(datePicker){
+        val configuration=LocalConfiguration.current
+        val useTextInput=configuration.screenHeightDp<440||configuration.screenWidthDp<360
+        val picker=rememberDatePickerState(
+            initialSelectedDateMillis=date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            initialDisplayMode=if(useTextInput)DisplayMode.Input else DisplayMode.Picker)
+        DatePickerDialog(onDismissRequest={datePicker=false},confirmButton={
+            TextButton(enabled=picker.selectedDateMillis!=null,onClick={
+                picker.selectedDateMillis?.let{dateText=Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()}
+                datePicker=false
+            }){Text("Ir")}
+        },dismissButton={TextButton(onClick={datePicker=false}){Text("Cancelar")}}){
+            Column(Modifier.verticalScroll(rememberScrollState())){DatePicker(picker,title={Text("Ir a una fecha",Modifier.padding(16.dp))})}
+        }
+    }
     if(openDue)AlertDialog(onDismissRequest={openDue=false},title={Text("Vencimientos")},
         text={Column(Modifier.heightIn(max=360.dp).verticalScroll(rememberScrollState())){
             due.forEach{task->TextButton(onClick={openDue=false;edit(task)}){Text(task.title)}}
         }},confirmButton={TextButton(onClick={openDue=false}){Text("Cerrar")}})
 }
+@Composable private fun CalendarDayCell(day:LocalDate,selected:LocalDate,today:LocalDate,events:List<AgendaEvent>,
+    deadline:Boolean,modifier:Modifier,open:()->Unit){
+    val colors=MaterialTheme.colorScheme
+    val description=dayLabel(day)+(if(events.isEmpty())"" else ", "+events.size+" eventos")+(if(deadline)", con vencimiento" else "")
+    Surface(onClick=open,modifier=modifier.heightIn(min=50.dp).semantics{contentDescription=description},
+        shape=RoundedCornerShape(10.dp),color=if(day==selected)colors.primaryContainer else colors.surface,
+        border=if(day==today)BorderStroke(1.dp,colors.primary)else null){
+        Column(Modifier.padding(horizontal=2.dp,vertical=5.dp),horizontalAlignment=Alignment.CenterHorizontally,
+            verticalArrangement=Arrangement.spacedBy(4.dp,Alignment.CenterVertically)){
+            Text(day.dayOfMonth.toString(),style=MaterialTheme.typography.labelLarge,
+                color=if(day==selected)colors.onPrimaryContainer else colors.onSurface)
+            Row(horizontalArrangement=Arrangement.spacedBy(2.dp)){
+                events.take(if(deadline)2 else 3).forEach{event->
+                    Box(Modifier.size(4.dp).background(eventAccent(event),RoundedCornerShape(3.dp)))
+                }
+                if(deadline)Box(Modifier.size(4.dp).background(Peach,RoundedCornerShape(3.dp)))
+            }
+        }
+    }
+}
+
 @Composable private fun eventBackground(e:AgendaEvent)=if(e.session.isBreak==true)MaterialTheme.colorScheme.surfaceVariant else soft(if(e.session.calendarTitle.isNotBlank())Lilac else taskColor(e.task),if(e.session.done==true).13f else .34f)
 @Composable private fun eventAccent(e:AgendaEvent)=if(e.session.isBreak==true)MaterialTheme.colorScheme.outline else if(e.session.calendarTitle.isNotBlank())Lilac else taskColor(e.task)
 

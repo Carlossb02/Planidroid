@@ -95,6 +95,7 @@ fun time(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format
     }
     var edit by remember(scope){mutableStateOf<Task?>(null)}; var plan by remember(scope){mutableStateOf<Task?>(null)}
     var calendarFocus by rememberSaveable(scope){mutableStateOf<String?>(null)}
+    val assistant=remember(scope){AssistantConversation()}
     var recipesOpen by rememberSaveable(scope){mutableStateOf(false)}
     var recipePurchase by remember(scope){mutableStateOf<List<Shopping>?>(null)}
     var entryId by rememberSaveable(scope){mutableStateOf<String?>(null)}
@@ -165,7 +166,7 @@ fun time(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format
                                 shopping.count{ShoppingLogic.needed(it,inventory.find{p->p.id==it.itemId})>0},
                                 {navigate(Tab.FOCUS)},{recipesOpen=true},{navigate(Tab.ASSISTANT)})
                             Tab.FOCUS->FocusScreen(actionable){id,min->model.logFocus(id,min)}
-                            Tab.TASKS->TaskList(actionable,{edit=it},{navigate(Tab.CAPTURE)},{model.delete(it.id,Kind.TASK)},{task,status->model.changeTaskStatus(task.id,status)},{navigate(Tab.PROJECTS)})
+                            Tab.TASKS->TaskList(actionable,{edit=it},{navigate(Tab.CAPTURE)},{model.delete(it.id,Kind.TASK)},{task,status->model.changeTaskStatus(task.id,status)},{navigate(Tab.PROJECTS)},openPlan={plan=it})
                             Tab.CALENDAR->CalendarScreen(tasks,sessions,{edit=it},
                                 {agendaDraft=null;agendaPlan=true},addEvent={day->
                                     val start=day.atTime(9,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -173,7 +174,7 @@ fun time(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format
                                 },importFile={importFile.launch(arrayOf("text/calendar","text/x-vcalendar","application/ics","application/icalendar","application/octet-stream"))},
                                 openEvent={entry->entryId=entry.id},focusDay=calendarFocus,consumeFocus={calendarFocus=null})
                             Tab.CAPTURE->Capture(scope,{created->model.saveTasks(created);finishCapture()},{created->plan=created},{prefill->edit=prefill},compactAvailability)
-                            Tab.ASSISTANT->AssistantScreen(scope,actionable,shoppingLists,model,{plan=it;navigate(Tab.CALENDAR)},compactAvailability)
+                            Tab.ASSISTANT->AssistantScreen(scope,actionable,shoppingLists,model,{plan=it;navigate(Tab.CALENDAR)},compactAvailability,inventory,assistant)
                             Tab.PROJECTS->ProjectsScreen(groups,tasks,{model.save(it)},{model.delete(it.id,Kind.GROUP)},{edit=it})
                             Tab.INVENTORY->HomesScreen(scope,homes,furniture,inventory,model,lists=shoppingLists)
                             Tab.SHOPPING->ShoppingListsScreen(scope,shoppingLists,shopping,purchases,inventory,model)

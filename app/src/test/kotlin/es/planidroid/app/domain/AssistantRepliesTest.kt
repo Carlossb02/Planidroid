@@ -28,4 +28,14 @@ class AssistantRepliesTest {
     @Test fun repliesCannotDeleteOrChangeExistingRecords() {
         assertNull(AssistantReplies.read("""{"answer":"Respuesta","action":"delete","taskId":"known"}""",setOf("known")).action)
     }
+    @Test fun recipeProposalRemainsAValidatedDraft(){
+        val raw="""{"answer":"Aquí tienes una receta.","action":"recipe",
+            "recipe":{"title":"Arroz con verduras","servings":2,"ingredients":[{"name":"Arroz","quantity":180,"unit":"g"},{"name":"Sal","quantity":null}],"steps":["Cuece el arroz","Añade las verduras"]}}"""
+        val recipe=(AssistantReplies.read(raw,emptySet()).action as AssistantAction.Recipe).entry
+        assertEquals("gemini",recipe.source)
+        assertEquals(2,recipe.servings)
+        assertEquals(listOf(180.0,0.0),recipe.ingredients.map{it.amount})
+        RecipeBook.validate(recipe)
+        assertNull(AssistantReplies.read(raw.replace("Cuece el arroz","").replace("Añade las verduras",""),emptySet()).action)
+    }
 }
