@@ -30,7 +30,8 @@ import es.planidroid.app.domain.*
 import java.time.*
 import java.time.format.DateTimeFormatter
 
-@Composable fun ShoppingScreen(shopping:List<Shopping>,history:List<Purchase>,inventory:List<Item>,model:PlanidroidModel,listId:String="",share:(()->Unit)?=null,removeList:(()->Unit)?=null,renameList:(()->Unit)?=null){
+@Composable fun ShoppingScreen(shopping:List<Shopping>,history:List<Purchase>,inventory:List<Item>,model:PlanidroidModel,listId:String="",share:(()->Unit)?=null,removeList:(()->Unit)?=null,renameList:(()->Unit)?=null,listName:String="Mi compra"){
+    val context=LocalContext.current
     var paste by remember(listId){mutableStateOf(false)}
     var search by rememberSaveable(listId){mutableStateOf<String?>(null)}
     var scan by remember(listId){mutableStateOf(false)};var quick by remember(listId){mutableStateOf("")}
@@ -53,6 +54,13 @@ import java.time.format.DateTimeFormatter
             if(share!=null)IconButton(onClick=share){Icon(Icons.Default.Share,"Compartir")}
             Box{IconButton(onClick={menu=true}){Icon(Icons.Default.MoreVert,"Acciones de lista")};DropdownMenu(menu,{menu=false}){
                 DropdownMenuItem(text={Text("Añadir con detalles")},onClick={menu=false;edit=Shopping(name="",unit="",listId=listId,quantitySpecified=false)})
+                DropdownMenuItem(text={Text("Enviar copia")},onClick={
+                    menu=false
+                    val copy=pending.map{item->
+                        item.copy(quantity=ShoppingLogic.needed(item,inventory.find{it.id==item.itemId}))
+                    }
+                    shareText(context,listName,shoppingCopy(listName,copy))
+                })
                 DropdownMenuItem(text={Text("Buscar productos")},onClick={menu=false;search=""})
                 DropdownMenuItem(text={Text("Pegar varios productos")},onClick={menu=false;paste=true})
                 if(renameList!=null)DropdownMenuItem(text={Text("Renombrar lista")},onClick={menu=false;renameList()})

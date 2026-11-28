@@ -41,6 +41,7 @@ fun illustration(type:FurnitureType)=when(type){FurnitureType.FRIDGE->R.drawable
 @Composable fun LocalPhoto(uri:String,modifier:Modifier=Modifier){val ctx=LocalContext.current;var bitmap by remember(uri){mutableStateOf<android.graphics.Bitmap?>(null)};LaunchedEffect(uri){bitmap=withContext(Dispatchers.IO){runCatching{val u=Uri.parse(uri);val opts=BitmapFactory.Options().apply{inJustDecodeBounds=true};ctx.contentResolver.openInputStream(u)?.use{BitmapFactory.decodeStream(it,null,opts)};var sample=1;while(maxOf(opts.outWidth,opts.outHeight)/sample>1200)sample*=2;ctx.contentResolver.openInputStream(u)?.use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=sample})}}.getOrNull()}};bitmap?.let{Image(it.asImageBitmap(),"Fotografía local",modifier.clip(RoundedCornerShape(16.dp)),contentScale=ContentScale.Crop)}?:Text("Foto no disponible",style=MaterialTheme.typography.bodySmall)}
 @Composable fun InventoryScreen(furniture:List<Furniture>,inventory:List<Item>,model:PlanidroidModel,homeId:String="",homeName:String="Mi hogar",back:()->Unit={},onShare:((Furniture)->Unit)?=null,lists:List<ShoppingList> = emptyList(),directId:String?=null,moveTargets:List<Furniture> = emptyList()){
     val uid by model.scope.collectAsState()
+    val shareContext=LocalContext.current
     val preferences=LocalViewPreferences.current
     var menu by remember{mutableStateOf(false)}
     var inspect by remember{mutableStateOf(false)}
@@ -78,6 +79,9 @@ fun illustration(type:FurnitureType)=when(type){FurnitureType.FRIDGE->R.drawable
                                 DropdownMenuItem(text={Text("Organizar compartimentos")},onClick={menu=false;zoneEdit=true})
                                 DropdownMenuItem(text={Text("Reconocer una foto")},onClick={menu=false;scan=true})
                                 if(f.photo.isNotBlank())DropdownMenuItem(text={Text("Ver foto")},onClick={menu=false;showPhoto=true})
+                                DropdownMenuItem(text={Text("Enviar copia")},onClick={
+                                    menu=false;shareText(shareContext,f.name,inventoryCopy(f.name,listOf(f to content)))
+                                })
                                 if(onShare!=null)DropdownMenuItem(text={Text("Compartir")},onClick={menu=false;onShare(f)})
                                 DropdownMenuItem(text={Text("Eliminar mueble",color=MaterialTheme.colorScheme.error)},onClick={menu=false;removeFurniture=f})
                             }

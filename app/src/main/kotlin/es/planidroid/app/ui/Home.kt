@@ -70,12 +70,16 @@ private fun dayLabel(day:LocalDate,pattern:String="EEEE d 'de' MMMM")=
                 Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
                     Text("A continuación",style=MaterialTheme.typography.titleLarge)
                     if(upcoming.isEmpty())Text("No tienes nada programado.",color=MaterialTheme.colorScheme.onSurfaceVariant)
-                    (if(more)upcoming else upcoming.take(6)).forEach{item->
-                        val entry=item.entry
-                        if(entry!=null)AgendaEntryCard(entry,item.task,today,ongoing=entry.start<=now,deadline=item.deadline){openEntry(entry)}
-                        else item.task?.let{task->
-                            HomeAgendaCard(task.title,"Vencimiento",agendaDistance(item.day,today),Icons.Default.Flag,
-                                if(item.day<today)MaterialTheme.colorScheme.error else Peach){openTask(task)}
+                    (if(more)upcoming else upcoming.take(6)).groupBy{it.day}.forEach{(day,entries)->
+                        AgendaDayHeading(day,today)
+                        entries.forEach{item->
+                            val entry=item.entry
+                            if(entry!=null)AgendaEntryCard(entry,item.task,today,ongoing=entry.start<=now,
+                                deadline=item.deadline,showDay=false){openEntry(entry)}
+                            else item.task?.let{task->
+                                HomeAgendaCard(task.title,if(day<today)"Vencida · sin planificar" else "Vencimiento · sin planificar",
+                                    null,Icons.Default.Flag,if(day<today)MaterialTheme.colorScheme.error else Peach){openTask(task)}
+                            }
                         }
                     }
                     if(upcoming.size>6)TextButton(onClick={more=!more}){Text(if(more)"Ver menos" else "Ver más")}
@@ -142,7 +146,7 @@ internal fun homeAgenda(tasks:List<Task>,sessions:List<Session>,now:Long,today:L
     val taskMap=tasks.associateBy{it.id}
     val entries=sessions.filter{!it.isBreak}
     val calendarAnchors=entries.filter{it.calendarTitle.isNotBlank()}.mapTo(mutableSetOf()){it.taskId}
-    val active=tasks.filter{it.id !in calendarAnchors&&it.status !in listOf(Status.DONE,Status.ARCHIVED)}
+    val active=taskMap.values.filter{it.id !in calendarAnchors&&it.status !in listOf(Status.DONE,Status.ARCHIVED)}
     val deadlines=active.mapNotNull{task->
         runCatching{LocalDate.parse(task.due)}.getOrNull()?.let{date->task.id to date}
     }.toMap()
@@ -150,7 +154,8 @@ internal fun homeAgenda(tasks:List<Task>,sessions:List<Session>,now:Long,today:L
     val planned=entries.filter{!it.done&&it.end>now}.sortedBy{it.start}.mapNotNull{entry->
         val task=taskMap[entry.taskId]
         val isEvent=entry.calendarTitle.isNotBlank()
-        if(!isEvent&&task!=null&&(task.status in listOf(Status.DONE,Status.ARCHIVED)||!scheduledTasks.add(task.id)))null
+        if(!isEvent&&(entry.taskId in calendarAnchors||task?.status in listOf(Status.DONE,Status.ARCHIVED)||
+            !scheduledTasks.add(entry.taskId.ifBlank{entry.id})))null
         else HomeAgendaItem(maxOf(today,sessionDate(entry.start)),task,entry,
             if(isEvent)null else deadlines[entry.taskId])
     }
@@ -162,7 +167,7 @@ internal fun homeAgenda(tasks:List<Task>,sessions:List<Session>,now:Long,today:L
     val recentTasks=alreadyShown.toMutableSet()
     val recent=entries.filter{it.start<=now&&(it.done||it.end<=now)&&sessionDate(it.end-1)>=today.minusDays(7)}
         .sortedByDescending{it.end}.filter{entry->
-            entry.calendarTitle.isNotBlank()||entry.taskId !in taskMap||recentTasks.add(entry.taskId)
+            entry.calendarTitle.isNotBlank()||(entry.taskId !in calendarAnchors&&recentTasks.add(entry.taskId.ifBlank{entry.id}))
         }
     return HomeAgenda(upcoming,recent)
 }
@@ -178,10 +183,23 @@ internal fun agendaDistance(day:LocalDate,today:LocalDate):String{
     }
 }
 
-@Composable internal fun AgendaEntryCard(entry:Session,task:Task?,today:LocalDate,ongoing:Boolean=false,deadline:LocalDate?=null,open:()->Unit){
+@Composable private fun AgendaDayHeading(day:LocalDate,today:LocalDate){
+    val colors=MaterialTheme.colorScheme
+    val label=agendaDistance(day,today)
+    val date=dayLabel(day,"EEE d MMM")
+    Surface(Modifier.padding(top=4.dp),shape=RoundedCornerShape(10.dp),
+        color=if(day==today)colors.primaryContainer else colors.surfaceVariant,
+        contentColor=if(day==today)colors.onPrimaryContainer else colors.onSurfaceVariant){
+        Text(if(day==today||day==today.plusDays(1))label else label+" · "+date,
+            Modifier.padding(horizontal=10.dp,vertical=5.dp),style=MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable internal fun AgendaEntryCard(entry:Session,task:Task?,today:LocalDate,ongoing:Boolean=false,
+    deadline:LocalDate?=null,showDay:Boolean=true,open:()->Unit){
     val fixed=entry.calendarTitle.isNotBlank()
     val tint=if(fixed)MaterialTheme.colorScheme.tertiary else taskColor(task)
-    val kind=if(fixed)"Evento" else if(entry.done)"Sesión completada" else "Sesión"
+    val kind=if(fixed)"Evento" else if(entry.done)"Sesión completada" else if(showDay)"Sesión" else "En calendario"
     val timing=if(isAllDayEvent(entry))"Todo el día" else time(entry.start)+"–"+time(entry.end)
     val deadlineText=deadline?.let{date->
         when{
@@ -191,12 +209,12 @@ internal fun agendaDistance(day:LocalDate,today:LocalDate):String{
         }
     }
     HomeAgendaCard(entryTitle(entry,task),listOfNotNull(kind,timing,deadlineText).joinToString(" · "),
-        if(ongoing)"En curso" else agendaDistance(sessionDate(entry.start),today),
+        if(ongoing)"En curso" else if(showDay)agendaDistance(sessionDate(entry.start),today) else null,
         if(fixed)Icons.Default.Event else if(entry.done)Icons.Default.CheckCircle else Icons.Default.Schedule,tint,open)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable private fun HomeAgendaCard(title:String,detail:String,relative:String,icon:ImageVector,tint:Color,open:()->Unit){
+@Composable private fun HomeAgendaCard(title:String,detail:String,relative:String?,icon:ImageVector,tint:Color,open:()->Unit){
     Surface(onClick=open,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth(),
         color=soft(tint,.10f),border=androidx.compose.foundation.BorderStroke(1.dp,soft(tint,.28f))){
         Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -206,7 +224,7 @@ internal fun agendaDistance(day:LocalDate,today:LocalDate):String{
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
                 Text(title,style=MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                    Surface(shape=RoundedCornerShape(8.dp),color=soft(tint,.22f)){
+                    if(relative!=null)Surface(shape=RoundedCornerShape(8.dp),color=soft(tint,.22f)){
                         Text(relative,Modifier.padding(horizontal=7.dp,vertical=3.dp),style=MaterialTheme.typography.labelMedium)
                     }
                     Text(detail,Modifier.padding(vertical=3.dp),style=MaterialTheme.typography.bodySmall,
@@ -218,7 +236,7 @@ internal fun agendaDistance(day:LocalDate,today:LocalDate):String{
     }
 }
 
-@Composable internal fun AgendaEntryDetails(entry:Session,task:Task?,close:()->Unit,onEdit:()->Unit,onDone:(Boolean)->Unit){
+@Composable internal fun AgendaEntryDetails(entry:Session,task:Task?,close:()->Unit,onEdit:()->Unit,onDone:(Boolean)->Unit,onShare:(()->Unit)?=null){
     val fixed=entry.calendarTitle.isNotBlank()
     Dialog(onDismissRequest=close){
         Surface(shape=RoundedCornerShape(24.dp),modifier=Modifier.fillMaxWidth()){
@@ -227,6 +245,7 @@ internal fun agendaDistance(day:LocalDate,today:LocalDate):String{
                     AppBackButton(close)
                     Text(if(fixed)"Evento" else if(entry.isBreak)"Descanso" else "Sesión",
                         modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
+                    if(onShare!=null)IconButton(onClick=onShare){Icon(Icons.Default.Share,"Compartir evento")}
                     if(!fixed||task!=null)IconButton(onClick=onEdit){
                         Icon(Icons.Default.Edit,if(fixed)"Editar evento" else "Editar sesión")
                     }

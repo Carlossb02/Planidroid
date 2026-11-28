@@ -4,9 +4,12 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
 
 internal fun pushDestination(history:List<String>,destination:String):List<String>{
-    if(history.lastOrNull()==destination)return history
-    return (history+destination).takeLast(64)
+    val existing=history.indexOfLast{it==destination}
+    return if(existing>=0)history.take(existing+1) else history+destination
 }
+
+internal fun dockDestination(home:String,destination:String):List<String> =
+    if(destination==home)listOf(home) else listOf(home,destination)
 
 internal fun popDestination(history:List<String>):List<String> =
     if(history.size>1)history.dropLast(1) else history
