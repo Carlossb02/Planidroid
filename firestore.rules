@@ -41,7 +41,12 @@ service cloud.firestore {
     function space(id) { return get(/databases/$(database)/documents/sharedSpaces/$(id)); }
     function member(id) { return get(/databases/$(database)/documents/memberships/$(id + '~' + request.auth.token.email)); }
     function isOwner(id) { return signed() && space(id).data.ownerUid == request.auth.uid; }
-    function role(id, roles) { return signed() && member(id).data.status == 'accepted' && member(id).data.acceptedUid == request.auth.uid && member(id).data.role in roles; }
+    function role(id, roles) {
+      return signed() &&
+        exists(/databases/$(database)/documents/memberships/$(id + '~' + request.auth.token.email)) &&
+        member(id).data.status == 'accepted' && member(id).data.acceptedUid == request.auth.uid &&
+        member(id).data.role in roles;
+    }
     function active(d) { return d.get('archived',false) == false; }
     function collectionActive(d) {
       return active(d) && (d.kind!='furniture' || active(space(d.parentId).data));
@@ -87,7 +92,8 @@ service cloud.firestore {
         return d.keys().hasOnly(['spaceId','email','role','status','invitedBy','acceptedUid','expiresAt','updatedAt']) && d.spaceId is string && d.email is string && d.email.size()<=254 && mid==d.spaceId+'~'+d.email && d.role in ['reader','editor','admin'] && d.status in ['pending','accepted','declined'] && d.acceptedUid is string && d.expiresAt is timestamp && d.updatedAt==request.time;
       }
       function inviteAllowed() { return manager(request.resource.data.spaceId) && (isOwner(request.resource.data.spaceId) || request.resource.data.role!='admin'); }
-      allow read: if signed() && (resource.data.email==request.auth.token.email || manager(resource.data.spaceId));
+      allow read: if signed() && resource.data.email==request.auth.token.email;
+      allow read: if signed() && manager(resource.data.spaceId);
       allow create: if signed() && validMembership() && inviteAllowed() && request.resource.data.invitedBy==request.auth.uid && request.resource.data.status=='pending' && request.resource.data.acceptedUid=='' && request.resource.data.expiresAt>request.time && request.resource.data.expiresAt<=request.time+duration.value(8,'d');
       allow update: if signed() && validMembership() && (
         (resource.data.email==request.auth.token.email && resource.data.status=='pending' && resource.data.expiresAt>request.time && ((request.resource.data.status=='accepted' && request.resource.data.acceptedUid==request.auth.uid) || (request.resource.data.status=='declined' && request.resource.data.acceptedUid=='')) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','acceptedUid','updatedAt'])) ||

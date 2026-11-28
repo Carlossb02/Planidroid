@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { test, before, after } from 'node:test';
 import { initializeTestEnvironment, assertSucceeds, assertFails } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, collection, query, where, serverTimestamp, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, deleteDoc, getDocs, collection, query, where, serverTimestamp, Timestamp, runTransaction } from 'firebase/firestore';
 let env;
-before(async()=>{env=await initializeTestEnvironment({projectId:'demo-planidroid',firestore:{rules:readFileSync(new URL('../firestore.rules',import.meta.url),'utf8')}});await env.withSecurityRulesDisabled(async c=>{const db=c.firestore();for(const uid of ['A','B','C','D'])await setDoc(doc(db,'approvedUsers',uid),{enabled:true})})});
+before(async()=>{env=await initializeTestEnvironment({projectId:'demo-planidroid',firestore:{rules:readFileSync(new URL('../firestore.rules',import.meta.url),'utf8')}});await env.clearFirestore();await env.withSecurityRulesDisabled(async c=>{const db=c.firestore();for(const uid of ['A','B','C','D'])await setDoc(doc(db,'approvedUsers',uid),{enabled:true})})});
 after(async()=>{await env?.cleanup()});
 const user=(uid)=>env.authenticatedContext(uid,{email:`${uid.toLowerCase()}@example.com`,email_verified:true}).firestore();
 test('private: owner only, monotonic version',async()=>{
@@ -122,3 +122,30 @@ test('approved account may check absent shared id for idempotent publication, no
 });
 
 test('recipe book follows the same private authorization and version rules',async()=>{const a=user('A'),b=user('B'),x=user('UNAPPROVED');const data={kind:'RECIPE',payload:'{}',deleted:false,version:1,updatedAt:serverTimestamp()};await assertSucceeds(setDoc(doc(a,'users/A/records/recipe-test'),data));await assertFails(getDoc(doc(b,'users/A/records/recipe-test')));await assertFails(setDoc(doc(x,'users/UNAPPROVED/records/recipe-test'),data));await assertSucceeds(setDoc(doc(a,'users/A/records/recipe-test'),{...data,version:2,deleted:true,updatedAt:serverTimestamp()}))});
+
+test('a published shopping list can be invited, found, accepted, edited, and revoked', async()=>{
+ const a=user('A'), b=user('B'), c=user('C');
+ const id='published-list';
+ const resource=db=>doc(db,'sharedSpaces',id);
+ const invitation=db=>doc(db,'memberships',id+'~b@example.com');
+ const list={ownerUid:'A',kind:'shopping_list',title:'Weekly shop',sourceId:'shopping-local',parentId:'',homeName:'',
+   body:'{"items":[{"name":"Arroz"}]}',version:1,updatedAt:serverTimestamp()};
+ const publish=()=>runTransaction(a,async tx=>{
+   const snapshot=await tx.get(resource(a));
+   if(!snapshot.exists())tx.set(resource(a),list);
+ });
+ await assertSucceeds(publish());
+ await assertSucceeds(publish());
+ await assertSucceeds(getDocs(query(collection(a,'memberships'),where('spaceId','==',id))));
+ await assertSucceeds(setDoc(invitation(a),{spaceId:id,email:'b@example.com',role:'editor',status:'pending',
+   invitedBy:'A',acceptedUid:'',expiresAt:Timestamp.fromMillis(Date.now()+86400000),updatedAt:serverTimestamp()}));
+ const roster=await assertSucceeds(getDocs(query(collection(a,'memberships'),where('spaceId','==',id))));
+ if(roster.size!==1)throw new Error('The owner could not see the invitation in the roster');
+ await assertFails(getDoc(resource(b)));
+ await assertFails(getDoc(invitation(c)));
+ await assertSucceeds(updateDoc(invitation(b),{status:'accepted',acceptedUid:'B',updatedAt:serverTimestamp()}));
+ await assertSucceeds(getDoc(resource(b)));
+ await assertSucceeds(updateDoc(resource(b),{body:'{"items":[]}',version:2,updatedAt:serverTimestamp()}));
+ await assertSucceeds(deleteDoc(invitation(a)));
+ await assertFails(getDoc(resource(b)));
+});

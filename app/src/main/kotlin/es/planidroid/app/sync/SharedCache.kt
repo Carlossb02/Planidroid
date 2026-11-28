@@ -25,6 +25,14 @@ internal class SharedCache(ctx:Context,private val uid:String){
     fun store(spaces:List<SharedSpace>,invites:List<Membership>)=synchronized(lock){
         check(prefs.edit().putString("snapshot",encode(SharedSnapshot(spaces,invites,System.currentTimeMillis()))).commit())
     }
+    fun rememberConfirmed(spaces:List<SharedSpace> = emptyList(),responded:String?=null)=synchronized(lock){
+        val previous=snapshot()
+        val replacements=spaces.associateBy{it.id}
+        val updated=previous.spaces.filterNot{it.id in replacements}+spaces
+        check(prefs.edit().putString("snapshot",encode(previous.copy(
+            spaces=updated,invites=previous.invites.filterNot{it.id==responded}
+        ))).commit()){"No se pudo guardar la copia compartida."}
+    }
     fun removeArchived(id:String)=synchronized(lock){
         val current=snapshot()
         val removed=current.spaces.filter{it.id==id||it.parentId==id}.map{it.id}.toSet()+id

@@ -36,4 +36,13 @@ class HomeAgendaTest {
         assertEquals(task,agenda.upcoming.single{it.entry==null}.task)
         assertTrue(agenda.recent.isEmpty())
     }
+    @Test fun temporarilyMissingTaskDoesNotDuplicateItsLinkedSessions(){
+        val earlier=Session(taskId="restoring",start=now+hour,end=now+2*hour)
+        val later=Session(taskId="restoring",start=now+3*hour,end=now+4*hour)
+        val old=Session(taskId="restoring",start=now-2*hour,end=now-hour)
+        val agenda=homeAgenda(emptyList(),listOf(later,old,earlier),now,today)
+        assertEquals(earlier,agenda.upcoming.single().entry)
+        assertTrue(agenda.recent.isEmpty())
+    }
+
 }

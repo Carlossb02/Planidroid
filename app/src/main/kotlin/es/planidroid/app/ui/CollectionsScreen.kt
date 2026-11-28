@@ -17,6 +17,7 @@ import es.planidroid.app.sync.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.collect
 
 private class CollectionAccess(val api:SharedCloud?,private val scope:CoroutineScope){
@@ -29,16 +30,33 @@ private class CollectionAccess(val api:SharedCloud?,private val scope:CoroutineS
     var error by mutableStateOf("")
         private set
     fun work(refresh:Boolean=true,finished:((String?)->Unit)?=null,action:suspend (SharedCloud)->Unit={}){
-        val cloud=api?:run{finished?.invoke("Sin acceso compartido");return}
-        if(busy){finished?.invoke("Hay otra operación en curso");return}
+        val cloud=api?:run{
+            error="No hay acceso compartido para esta cuenta. Comprueba tu sesión."
+            finished?.invoke(error)
+            return
+        }
+        if(busy){
+            error="Hay otra operación en curso. Inténtalo en unos segundos."
+            finished?.invoke(error)
+            return
+        }
         busy=true;error=""
         scope.launch{
-            try{action(cloud);val r=if(refresh)cloud.list()else cloud.cached();spaces=r.first;invites=r.second}
+            var failure:String?=null
+            try{
+                val updated=withTimeoutOrNull(25_000){
+                    action(cloud)
+                    if(refresh)cloud.list(requireFresh=true) else cloud.cached()
+                }?:error("No se pudo confirmar la operación. Actualiza antes de repetirla.")
+                spaces=updated.first
+                invites=updated.second
+            }
             catch(e:CancellationException){throw e}
-            catch(e:com.google.firebase.firestore.FirebaseFirestoreException){error=if(e.code==com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED)"Acceso denegado. Comprueba en Ajustes si tu cuenta está autorizada." else e.localizedMessage?:"No se pudo conectar"}
-            catch(e:Exception){error=e.localizedMessage?:"No se pudo conectar"}
+            catch(e:com.google.firebase.firestore.FirebaseFirestoreException){failure=if(e.code==com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED)"Acceso denegado. Comprueba en Ajustes si tu cuenta está autorizada." else e.localizedMessage?:"No se pudo conectar"}
+            catch(e:Exception){failure=e.localizedMessage?:"No se pudo conectar"}
             finally{busy=false}
-            finished?.invoke(error.takeIf{it.isNotBlank()})
+            error=failure.orEmpty()
+            finished?.invoke(failure)
         }
     }
     suspend fun observe(){api?.observeCached()?.collect{r->spaces=r.first;invites=r.second}}
@@ -77,22 +95,91 @@ private fun roleLabel(role:String)=when(role){"owner"->"Propio";"reader"->"Solo 
     var name by remember(initial){mutableStateOf(initial)}
     AlertDialog(onDismissRequest=close,title={Text(title)},text={Field(name,{name=it.take(180)},"Nombre")},confirmButton={Button(enabled=name.isNotBlank(),onClick={save(name.trim());close()}){Text(if(initial.isBlank())"Crear" else "Guardar")}},dismissButton={TextButton(onClick=close){Text("Cancelar")}})
 }
+@Composable private fun PublishCollection(title:String,body:String,access:CollectionAccess,close:()->Unit,
+    publish:suspend (SharedCloud)->Unit
+){
+    var busy by remember{mutableStateOf(false)}
+    var failure by remember{mutableStateOf<String?>(null)}
+    AlertDialog(onDismissRequest={if(!busy)close()},title={Text(title)},text={
+        Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(body)
+            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            failure?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+        }
+    },confirmButton={TextButton(enabled=!busy,onClick={
+        busy=true
+        failure=null
+        access.work(refresh=false,finished={result->
+            busy=false
+            failure=result
+            if(result==null)close()
+        },action=publish)
+    }){Text("Continuar")}},dismissButton={TextButton(enabled=!busy,onClick=close){Text("Cancelar")}})
+}
+
 @Composable private fun CollectionInvite(space:SharedSpace,access:CollectionAccess,close:()->Unit){
     val api=access.api?:return
-    val scope=rememberCoroutineScope();var email by remember{mutableStateOf("")};var role by remember{mutableStateOf("editor")}
-    var people by remember(space.id){mutableStateOf(emptyList<Membership>())};var error by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
-    fun work(action:suspend ()->Unit){busy=true;error="";scope.launch{try{action();people=api.participants(space)}catch(e:CancellationException){throw e}catch(e:Exception){error=e.localizedMessage?:"No se pudo compartir"}finally{busy=false}}}
-    LaunchedEffect(space.id){work{}}
+    val scope=rememberCoroutineScope()
+    var email by remember(space.id){mutableStateOf("")}
+    var role by remember(space.id){mutableStateOf("editor")}
+    var people by remember(space.id){mutableStateOf(emptyList<Membership>())}
+    var revision by remember(space.id){mutableIntStateOf(0)}
+    var loadError by remember(space.id){mutableStateOf("")}
+    var error by remember(space.id){mutableStateOf("")}
+    var notice by remember(space.id){mutableStateOf("")}
+    var busy by remember(space.id){mutableStateOf(false)}
+    LaunchedEffect(space.id,revision){
+        loadError=""
+        try{
+            people=withTimeoutOrNull(10_000){api.participants(space)}?:error("No se pudo actualizar la lista de participantes.")
+        }catch(e:CancellationException){throw e}
+        catch(_:Exception){loadError="No se pudo actualizar la lista de participantes."}
+    }
+    fun work(action:suspend ()->Unit){
+        busy=true;error="";notice=""
+        scope.launch{
+            try{
+                withTimeoutOrNull(15_000){action();true}?:error("No se pudo confirmar la operación. Actualiza los participantes.")
+                revision++
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){error=e.localizedMessage?:"No se pudo compartir."}
+            finally{busy=false}
+        }
+    }
     AlertDialog(onDismissRequest={if(!busy)close()},title={Text("Compartir "+space.title)},text={
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text("Solo se comparte este contenido. Las personas invitadas deben aceptar.")
-            Field(email,{email=it},"Correo de Google")
+            Text("La otra persona puede aceptar desde Ajustes → Compartido.")
+            Field(email,{email=it.take(254)},"Correo de Google")
             Choice("Permiso",listOf("reader","editor"),role,::roleLabel){role=it}
-            people.forEach{m->Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(m.email);Text(roleLabel(m.role)+" · "+m.status,style=MaterialTheme.typography.bodySmall)};TextButton(enabled=!busy,onClick={work{api.revoke(m)}}){Text("Revocar")}}}
+            people.forEach{member->
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text(member.email)
+                        Text(roleLabel(member.role)+" · "+when(member.status){
+                            "accepted"->"Aceptada";"declined"->"Rechazada";else->"Pendiente"
+                        },style=MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(enabled=!busy,onClick={work{api.revoke(member);notice="Acceso revocado."}}){Text("Revocar")}
+                }
+            }
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(notice.isNotBlank())Text(notice,color=MaterialTheme.colorScheme.primary)
             if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+            if(loadError.isNotBlank()){
+                Text(loadError,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(enabled=!busy,onClick={revision++}){Text("Actualizar participantes")}
+            }
         }
-    },confirmButton={Button(enabled=!busy&&email.isNotBlank(),onClick={val target=email;work{api.invite(space,target,role);email=""}}){Text("Invitar")}},dismissButton={TextButton(enabled=!busy,onClick=close){Text("Cerrar")}})
+    },confirmButton={Button(enabled=!busy&&email.isNotBlank(),onClick={
+        val target=email.trim()
+        val permission=role
+        work{
+            check(people.none{it.status=="accepted"&&it.email.equals(target,ignoreCase=true)}){"Esta persona ya tiene acceso."}
+            api.invite(space,target,permission)
+            email=""
+            notice="Invitación enviada a "+target+"."
+        }
+    }){Text("Invitar")}},dismissButton={TextButton(enabled=!busy,onClick=close){Text("Cerrar")}})
 }
 
 @Composable fun ShoppingListsScreen(uid:String,lists:List<ShoppingList>,shopping:List<Shopping>,history:List<Purchase>,inventory:List<Item>,model:PlanidroidModel){
@@ -117,7 +204,7 @@ private fun roleLabel(role:String)=when(role){"owner"->"Propio";"reader"->"Solo 
         SharedShoppingDetail(currentRemote,access,{invite=currentRemote.id},{removeSharedList=currentRemote},{renameSharedList=currentRemote})
     }else if(selected!=null){
         val l=selected!!
-        ShoppingScreen(shopping.filter{it.listId==key(l)},history.filter{it.listId==key(l)},inventory,model,key(l),{if(uid=="local")online("compartir esta lista")else publish=l},removeList={removeList=l},renameList=if(l.id==legacy.id)null else ({renameList=l}))
+        ShoppingScreen(shopping.filter{it.listId==key(l)},history.filter{it.listId==key(l)},inventory,model,key(l),{if(uid=="local")online("compartir esta lista")else publish=l},removeList={removeList=l},renameList=if(l.id==legacy.id)null else ({renameList=l}),listName=l.name)
     }else{
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
             Row(verticalAlignment=Alignment.CenterVertically){Text("Tus listas",Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium);FilledIconButton(onClick={create=true}){Icon(Icons.Outlined.Add,"Crear lista")}}
@@ -153,11 +240,18 @@ private fun roleLabel(role:String)=when(role){"owner"->"Propio";"reader"->"Solo 
         }
     }
     if(create)CollectionNameDialog("Nueva lista",{create=false},{model.save(ShoppingList(name=it))})
-    publish?.let{l->Confirm("Compartir esta lista","Se creará una lista colaborativa con los productos actuales, sin enlaces a tu inventario privado. La copia local se conserva como recuperación; en adelante edita la versión compartida. El historial previo permanece privado.",{publish=null},{access.work{api->val s=api.publishShopping(l,shopping.filter{it.listId==key(l)});selectedId=null;remote=s.id;invite=s.id}})}
+    publish?.let{list->
+        PublishCollection("Compartir esta lista","Se creará una lista colaborativa con los productos actuales. El historial y los enlaces al inventario permanecen privados.",
+            access,{publish=null}){api->
+            val sharedList=api.publishShopping(list,shopping.filter{it.listId==key(list)})
+            selectedId=null;remote=sharedList.id;invite=sharedList.id
+        }
+    }
     invite?.let{id->shared.find{it.id==id}?.let{s->CollectionInvite(s,access){invite=null}}}
 }
 
 @Composable private fun SharedShoppingDetail(s:SharedSpace,access:CollectionAccess,invite:()->Unit,removeList:()->Unit,renameList:()->Unit){
+    val shareContext=LocalContext.current
     val data=remember(s.id,s.version,s.body){decode<SharedShopping>(s.body)}
     val write=s.role in listOf("owner","editor","admin");val ctx=LocalContext.current
     var quick by remember(s.id){mutableStateOf("")};var scan by remember(s.id){mutableStateOf(false)};var editing by remember(s.id){mutableStateOf<Shopping?>(null)}
@@ -182,7 +276,7 @@ private fun roleLabel(role:String)=when(role){"owner"->"Propio";"reader"->"Solo 
         Row(verticalAlignment=Alignment.CenterVertically){
             Text(roleLabel(s.role)+" · "+pending.size+" pendientes",Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
             if(s.role=="owner")IconButton(onClick=invite){Icon(Icons.Outlined.Share,"Compartir")}
-            Box{IconButton(onClick={menu=true}){Icon(Icons.Outlined.MoreVert,"Acciones")};DropdownMenu(menu,{menu=false}){DropdownMenuItem(text={Text("Buscar productos")},onClick={menu=false;search=""});if(write)DropdownMenuItem(text={Text("Pegar varios productos")},onClick={menu=false;paste=true});if(write)DropdownMenuItem(text={Text("Seleccionar productos")},onClick={menu=false;historyOpen=false;selecting=true});if(write)DropdownMenuItem(text={Text("Añadir con detalles")},onClick={menu=false;editing=Shopping(name="",unit="",quantitySpecified=false)});if(s.role=="owner")DropdownMenuItem(text={Text("Renombrar lista")},enabled=!access.busy,onClick={menu=false;renameList()});if(s.role=="owner")DropdownMenuItem(text={Text("Eliminar lista",color=MaterialTheme.colorScheme.error)},enabled=!access.busy,onClick={menu=false;removeList()})}}
+            Box{IconButton(onClick={menu=true}){Icon(Icons.Outlined.MoreVert,"Acciones")};DropdownMenu(menu,{menu=false}){DropdownMenuItem(text={Text("Enviar copia")},onClick={menu=false;shareText(shareContext,s.title,shoppingCopy(s.title,pending))});DropdownMenuItem(text={Text("Buscar productos")},onClick={menu=false;search=""});if(write)DropdownMenuItem(text={Text("Pegar varios productos")},onClick={menu=false;paste=true});if(write)DropdownMenuItem(text={Text("Seleccionar productos")},onClick={menu=false;historyOpen=false;selecting=true});if(write)DropdownMenuItem(text={Text("Añadir con detalles")},onClick={menu=false;editing=Shopping(name="",unit="",quantitySpecified=false)});if(s.role=="owner")DropdownMenuItem(text={Text("Renombrar lista")},enabled=!access.busy,onClick={menu=false;renameList()});if(s.role=="owner")DropdownMenuItem(text={Text("Eliminar lista",color=MaterialTheme.colorScheme.error)},enabled=!access.busy,onClick={menu=false;removeList()})}}
         }
         search?.let{ShoppingSearch(it,{value->search=value},{search=null;clear()})}
         if(search==null&&write&&!selecting&&!historyOpen)ShoppingInput(quick,{quick=it.take(500)},{update(data.copy(items=data.items+ShoppingText.parse(quick)));quick=""},{scan=true},!access.busy)
@@ -217,7 +311,7 @@ private fun roleLabel(role:String)=when(role){"owner"->"Propio";"reader"->"Solo 
 private data class HouseFurnitureEntry(val key:String,val furniture:Furniture,val shared:SharedSpace?,val items:List<Item>)
 private data class HouseCard(val key:String,val title:String,val local:Home?,val cloud:SharedSpace?,val children:List<SharedSpace>,val owned:Boolean)
 @Composable fun HomesScreen(uid:String,homes:List<Home>,furniture:List<Furniture>,inventory:List<Item>,model:PlanidroidModel,lists:List<ShoppingList> = emptyList()){
-    val access=collectionAccess(uid);val online=LocalOnlineAccess.current
+    val access=collectionAccess(uid);val online=LocalOnlineAccess.current;val shareContext=LocalContext.current
     val legacy=Home(id="legacy-home",name="Mi hogar")
     val own=homes+if(furniture.any{it.homeId.isBlank()} )listOf(legacy)else emptyList()
     val houses=access.spaces.filter{it.kind=="house"}
@@ -263,8 +357,13 @@ private data class HouseCard(val key:String,val title:String,val local:Home?,val
                 OnlineCollections(access,uid)
                 groups.filterNot{it.owned}.forEach{h->CollectionTile(h.title,h.children.size.toString()+" muebles disponibles",true,{selected=h.key}){Icon(Icons.Outlined.Home,null)}}
             }else{
+                val household=localFurniture.map{f->f to inventory.filter{it.furnitureId==f.id}}+
+                    current.children.mapNotNull{entry->runCatching{decode<SharedFurniture>(entry.body)}.getOrNull()?.let{it.furniture to it.items}}
                 Row(verticalAlignment=Alignment.CenterVertically){
                     Text("Muebles",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                    IconButton(onClick={shareText(shareContext,current.title,inventoryCopy(current.title,household))}){
+                        Icon(Icons.Outlined.Share,"Enviar copia del hogar")
+                    }
                     if(current.owned){
                         var actions by remember(current.key){mutableStateOf(false)}
                         Box {
@@ -350,11 +449,28 @@ private data class HouseCard(val key:String,val title:String,val local:Home?,val
     if(create)CollectionNameDialog("Nuevo hogar",{create=false},{model.save(Home(name=it))})
     if(createLocalFurniture&&current?.local!=null)FurnitureEditor(Furniture(name="",type=FurnitureType.OTHER,homeId=if(current.local.id==legacy.id)""else current.local.id),{createLocalFurniture=false},{f->model.save(f);createLocalFurniture=false})
     if(createFurniture&&current?.cloud!=null)FurnitureEditor(Furniture(name="",type=FurnitureType.OTHER,homeId=current.cloud.sourceId),{createFurniture=false},{f->access.work{it.addFurniture(requireNotNull(current.cloud),f)};createFurniture=false})
-    if(publishHome&&current?.local!=null)Confirm("Compartir hogar","Se publicarán todos los muebles y su contenido de este hogar, sin fotografías privadas. Los originales locales se conservan como recuperación. Quien acepte tendrá acceso a los muebles publicados y a los que añadas al hogar online.",{publishHome=false},{val h=current.local;val fs=furniture.filter{it.homeId==(if(h.id==legacy.id)""else h.id)};access.work{api->val s=api.publishHome(h,fs,inventory);invite=s.id}})
-    publishFurniture?.let{f->if(current?.local!=null)Confirm("Compartir solo "+f.name,"Se publicará exclusivamente este mueble y su contenido, sin fotos locales. El destinatario verá el nombre del hogar, pero no otros muebles. El original local se conserva como recuperación.",{publishFurniture=null},{val h=current.local;access.work{api->val s=api.publishFurniture(h,f,inventory);localId=null;remote=s.id;invite=s.id}})}
+    if(publishHome&&current?.local!=null){
+        val home=current.local
+        PublishCollection("Compartir hogar","La persona invitada podrá ver los muebles publicados de este hogar y su contenido. Las fotos privadas se quedan en este dispositivo.",
+            access,{publishHome=false}){api->
+            val belonging=furniture.filter{it.homeId==if(home.id==legacy.id)"" else home.id}
+            val sharedHome=api.publishHome(home,belonging,inventory)
+            invite=sharedHome.id
+        }
+    }
+    publishFurniture?.let{value->
+        current?.local?.let{home->
+            PublishCollection("Compartir solo "+value.name,"Se comparte este mueble y su contenido. La persona invitada verá el nombre del hogar.",
+                access,{publishFurniture=null}){api->
+                val sharedFurniture=api.publishFurniture(home,value,inventory)
+                localId=null;remote=sharedFurniture.id;invite=sharedFurniture.id
+            }
+        }
+    }
     invite?.let{id->access.spaces.find{it.id==id}?.let{s->CollectionInvite(s,access){invite=null}}}
 }
 @Composable private fun SharedFurnitureDetail(s:SharedSpace,access:CollectionAccess,invite:()->Unit,uid:String,model:PlanidroidModel,lists:List<ShoppingList>,removeFurniture:()->Unit){
+    val shareContext=LocalContext.current
     val data=remember(s.id,s.version,s.body){decode<SharedFurniture>(s.body)}
     var inspect by remember(s.id){mutableStateOf(false)}
     val f=data.furniture;val write=s.role in listOf("owner","editor","admin")
@@ -380,6 +496,7 @@ private data class HouseCard(val key:String,val title:String,val local:Home?,val
             }
         }}
         ActionFlow {
+            TextButton(onClick={shareText(shareContext,s.title,inventoryCopy(s.title,listOf(f to data.items)))}){Text("Enviar copia")}
             if(data.items.any(::usablePantryItem))TextButton(onClick={inspect=true}){Text("Ideas con Gemini")}
             if(write)FilledTonalIconButton(enabled=!access.busy,onClick={edit=Item(furnitureId=f.id,name="",compartment=f.compartments.firstOrNull()?:UnassignedCompartment)}){
                 Icon(Icons.Outlined.Add,"Añadir contenido")

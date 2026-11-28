@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import es.planidroid.app.domain.*
+import kotlinx.coroutines.launch
 import java.time.*
 import java.time.format.DateTimeFormatter
 
@@ -77,15 +78,22 @@ fun time(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format
     val purchases=remember(rows){rows.filter{it.kind==Kind.PURCHASE.name}.mapNotNull{runCatching{decode<Purchase>(it.payload)}.getOrNull()}}
     val compactAvailability=remember(busySessions,blocked,LocalDate.now()){AgendaContext.availability(busySessions,blocked,LocalDate.now(),LocalDate.now().plusDays(30))}
     var history by rememberSaveable(scope){mutableStateOf(arrayListOf(Tab.HOME.name))}
-    val path=history.mapNotNull{name->Tab.entries.find{it.name==name}}.ifEmpty{listOf(Tab.HOME)}
+    val routeNames=history.fold(listOf(Tab.HOME.name)){path,name->
+        if(Tab.entries.any{it.name==name})pushDestination(path,name) else path
+    }
+    val path=routeNames.map(Tab::valueOf)
     val tab=path.last()
-    val routeNames=path.map{it.name}
-    fun navigate(to:Tab){history=ArrayList(pushDestination(routeNames,to.name))}
+    val screenState=rememberSaveableStateHolder()
+    fun replacePath(next:List<String>){
+        (routeNames-next.toSet()).forEach(screenState::removeState)
+        history=ArrayList(next)
+    }
+    fun navigate(to:Tab){replacePath(pushDestination(routeNames,to.name))}
     fun finishCapture(){
-        if(path.dropLast(1).lastOrNull()==Tab.TASKS)history=ArrayList(popDestination(routeNames))
+        if(path.dropLast(1).lastOrNull()==Tab.TASKS)replacePath(popDestination(routeNames))
         else navigate(Tab.TASKS)
     }
-    val screenState=rememberSaveableStateHolder(); var edit by remember(scope){mutableStateOf<Task?>(null)}; var plan by remember(scope){mutableStateOf<Task?>(null)}
+    var edit by remember(scope){mutableStateOf<Task?>(null)}; var plan by remember(scope){mutableStateOf<Task?>(null)}
     var calendarFocus by rememberSaveable(scope){mutableStateOf<String?>(null)}
     var recipesOpen by rememberSaveable(scope){mutableStateOf(false)}
     var recipePurchase by remember(scope){mutableStateOf<List<Shopping>?>(null)}
@@ -101,15 +109,15 @@ fun time(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format
         }
     }
     fun editCalendarEvent(entry:Session,task:Task){
-        calendarEdit=CalendarDraft(entry.id,entry.calendarTitle,entry.start,entry.end,
-            isAllDayEvent(entry),task.goal,task.description,task.reminder,!OverlapPolicy.calendarFree(entry,task)) to true
+        calendarEdit=calendarDraft(entry,task) to true
     }
     val keyboardOpen=WindowInsets.ime.getBottom(LocalDensity.current)>0
+    val shareScope=rememberCoroutineScope()
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){}
     LaunchedEffect(message){if(message.isNotBlank()){snack.showSnackbar(message);model.message.value=""}}
     val sections=remember(tab){SectionNavigation()}
     val canGoBack=sections.canGoBack||path.size>1
-    fun back(){if(!sections.goBack()&&path.size>1)history=ArrayList(popDestination(routeNames))}
+    fun back(){if(!sections.goBack()&&path.size>1)replacePath(popDestination(routeNames))}
     BackHandler(canGoBack){back()}
     val dockPage=path.asReversed().firstNotNullOfOrNull{route->
         when(route){
@@ -125,7 +133,7 @@ fun time(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format
     }
     val dock=DockNavigation(dockPage){page->
         val to=when(page){DockPage.HOME->Tab.HOME;DockPage.CALENDAR->Tab.CALENDAR;DockPage.TASKS->Tab.TASKS}
-        if(to!=tab){clearOverlays();navigate(to)}
+        if(to!=tab){clearOverlays();replacePath(dockDestination(Tab.HOME.name,to.name))}
     }
     PlanidroidTheme(theme,glass,preferences.systemColors) {
         es.planidroid.app.update.UpdatePrompt()
@@ -195,7 +203,13 @@ fun time(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format
             AgendaEntryDetails(entry,task,{entryId=null},onEdit={
                 if(entry.calendarTitle.isNotBlank()&&task!=null)editCalendarEvent(entry,task)
                 else sessionEdit=entry.id
-            },onDone={done->model.save(listOf(entry.copy(done=done)))})
+            },onDone={done->model.save(listOf(entry.copy(done=done)))},onShare=if(entry.calendarTitle.isNotBlank())({
+                shareScope.launch{
+                    try{shareCalendarEvent(context,calendarDraft(entry,task))}
+                    catch(e:kotlinx.coroutines.CancellationException){throw e}
+                    catch(e:Exception){model.message.value=e.localizedMessage?:"No se pudo compartir el evento."}
+                }
+            })else null)
         }
         sessions.find{it.id==sessionEdit&&edit==null&&plan==null&&!agendaPlan}?.let{entry->
             SessionDetails(entry,tasks.find{it.id==entry.taskId},sessions,tasks,{sessionEdit=null},
@@ -233,4 +247,8 @@ fun time(ms:Long)=Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format
         onlineFeature?.let{feature->OnlineSignInDialog(feature,model,scope){onlineFeature=null}}
     }
 }
+private fun calendarDraft(entry:Session,task:Task?)=CalendarDraft(entry.id,entry.calendarTitle,entry.start,entry.end,
+    isAllDayEvent(entry),task?.goal.orEmpty(),task?.description.orEmpty(),task?.reminder==true,
+    !OverlapPolicy.calendarFree(entry,task))
+
 @Composable fun TaskCard(t:Task,onClick:()->Unit){val tint=categoryColor(t.category);val p by animateFloatAsState(t.progress(),label="task progress");GlassCard(Modifier.clickable(onClick=onClick),tint){Row(verticalAlignment=Alignment.CenterVertically){Surface(shape=RoundedCornerShape(14.dp),color=soft(tint,.18f)){Icon(if(t.status==Status.DONE)Icons.Default.CheckCircle else if(t.phases.isNotEmpty())Icons.Default.Folder else Icons.Default.Checklist,null,Modifier.padding(11.dp).size(22.dp),tint=tint)};Spacer(Modifier.width(12.dp));Column(Modifier.weight(1f)){Text(t.title,style=MaterialTheme.typography.titleMedium);Text("${t.category.label} · ${t.status.label}",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Icon(Icons.Default.ChevronRight,null)};if(t.description.isNotBlank())Text(t.description,maxLines=2,overflow=TextOverflow.Ellipsis);Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){if(t.due.isNotBlank())Text("${t.due}",color=tint,style=MaterialTheme.typography.labelLarge);if(t.minutes>0)Text("${t.minutes} min",style=MaterialTheme.typography.labelLarge);if(t.priority.ordinal>=Priority.HIGH.ordinal)Text(t.priority.label,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.labelLarge)};if(t.checks.isNotEmpty()||t.phases.isNotEmpty()){LinearProgressIndicator(progress={p},modifier=Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(8.dp)),color=tint);Text("${(p*100).toInt()}% completado",style=MaterialTheme.typography.labelSmall)}}}

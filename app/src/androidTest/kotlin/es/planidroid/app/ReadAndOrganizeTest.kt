@@ -74,16 +74,21 @@ class ReadAndOrganizeTest {
     @Test fun homeCombinesDeadlinesAndEventsAndLinksToRecipes(){
         val today=LocalDate.now()
         val task=Task(title="Entregar el trabajo",due=today.plusDays(2).toString())
+        val todayTask=Task(title="Terminar la revisión",due=today.toString())
         val start=today.plusDays(1).atTime(9,0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val event=Session(taskId="appointment",start=start,end=start+3_600_000,calendarTitle="Reunión")
+        val next=Session(taskId=task.id,start=start+7_200_000,end=start+10_800_000)
+        val later=Session(taskId=task.id,start=start+86_400_000,end=start+90_000_000)
         var recipeOpened=false
         compose.setContent{
             PlanidroidTheme("Claro",false){
-                Home(listOf(task),listOf(event),{},{},{},{},{},0,{},{recipeOpened=true})
+                Home(listOf(task,todayTask),listOf(event,next,later),{},{},{},{},{},0,{},{recipeOpened=true})
             }
         }
-        compose.onNodeWithText("Mañana").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("En 2 días").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Hoy",substring=false).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Mañana",substring=false).performScrollTo().assertIsDisplayed()
+        compose.onAllNodesWithText(task.title).assertCountEquals(1)
+        compose.onNodeWithText("En calendario",substring=true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Vencimientos").assertDoesNotExist()
         compose.onNodeWithText("Gemini").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Recetario").performScrollTo().performClick()

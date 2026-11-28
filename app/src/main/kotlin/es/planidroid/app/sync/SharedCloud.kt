@@ -6,6 +6,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
+import java.util.Locale
 import kotlinx.serialization.Serializable
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.sync.Mutex
@@ -34,13 +35,19 @@ class SharedCloud(private val context:Context){
     fun needsRefresh()=System.currentTimeMillis()-cache.snapshot().refreshed>15*60_000L
     fun pendingEdits()=cache.pending()
     fun discardPending(id:String){checkUser();cache.discard(id)}
-    suspend fun list():Pair<List<SharedSpace>,List<Membership>>{
+    suspend fun list(requireFresh:Boolean=false):Pair<List<SharedSpace>,List<Membership>>{
         checkUser()
-        if(!Cloud.networkAvailable(context))return cache.visible()
-        return try{withTimeoutOrNull(12000){flushMutex.withLock{remoteList()}}?:cache.visible()}
+        if(!Cloud.networkAvailable(context)){
+            if(requireFresh)error("Conéctate para actualizar lo compartido.")
+            return cache.visible()
+        }
+        return try{
+            withTimeoutOrNull(12_000){flushMutex.withLock{remoteList()}}
+                ?:if(requireFresh)error("No se pudo confirmar la actualización. Inténtalo de nuevo.") else cache.visible()
+        }
         catch(e:FirebaseFirestoreException){
             if(e.code==FirebaseFirestoreException.Code.PERMISSION_DENIED){cache.invalidate();throw e}
-            if(e.code in listOf(FirebaseFirestoreException.Code.UNAVAILABLE,FirebaseFirestoreException.Code.DEADLINE_EXCEEDED))cache.visible()else throw e
+            if(!requireFresh&&e.code in listOf(FirebaseFirestoreException.Code.UNAVAILABLE,FirebaseFirestoreException.Code.DEADLINE_EXCEEDED))cache.visible()else throw e
         }
     }
     private suspend fun remoteList():Pair<List<SharedSpace>,List<Membership>>{
@@ -83,19 +90,30 @@ class SharedCloud(private val context:Context){
         require(title.isNotBlank()&&title.length<=180&&body.length<=50000)
         return mapOf("ownerUid" to uid,"kind" to kind,"title" to title.trim(),"body" to body,"version" to 1L,"updatedAt" to FieldValue.serverTimestamp(),"sourceId" to sourceId,"parentId" to parentId,"homeName" to homeName.take(180))
     }
+    private fun published(id:String,fields:Map<String,Any>)=SharedSpace(
+        id,uid,fields.getValue("kind") as String,fields.getValue("title") as String,
+        fields.getValue("body") as String,1L,"owner",fields.getValue("parentId") as String,
+        fields.getValue("homeName") as String,fields.getValue("sourceId") as String
+    )
+    private suspend fun publish(ref:com.google.firebase.firestore.DocumentReference,fields:Map<String,Any>):SharedSpace=
+        db.runTransaction{tx->
+            val previous=tx.get(ref)
+            check(previous.getBoolean("archived")!=true){"Este elemento compartido se ha eliminado."}
+            if(previous.exists())space(previous,"owner")
+            else{tx.set(ref,fields);published(ref.id,fields)}
+        }.await()
     /** Explicit publication: private images and inventory links are excluded. Never overwrite an existing shared resource. */
     private fun requireOnline(){check(Cloud.networkAvailable(context)){"Necesitas conexión para compartir o gestionar permisos"}}
-    suspend fun publishShopping(list:es.planidroid.app.domain.ShoppingList,items:List<es.planidroid.app.domain.Shopping>):SharedSpace {
+    suspend fun publishShopping(list:es.planidroid.app.domain.ShoppingList,items:List<es.planidroid.app.domain.Shopping>):SharedSpace=flushMutex.withLock {
         checkUser();requireOnline()
         val id=stable("shopping_list",list.id);val ref=spaces.document(id)
         val payload=es.planidroid.app.domain.encode(es.planidroid.app.domain.SharedShopping(items=items.map{it.copy(itemId="",minimum=0.0,target=1.0)}))
         val value=data("shopping_list",list.name,payload,list.id)
-        db.runTransaction{tx->val previous=tx.get(ref);check(previous.getBoolean("archived")!=true){"Esta lista compartida se ha eliminado."};if(!previous.exists())tx.set(ref,value);Unit}.await()
-        return space(ref.get(Source.SERVER).await(),"owner")
+        publish(ref,value).also{checkUser();cache.rememberConfirmed(listOf(it))}
     }
-    suspend fun publishHome(home:es.planidroid.app.domain.Home,furniture:List<es.planidroid.app.domain.Furniture>,items:List<es.planidroid.app.domain.Item>):SharedSpace {
+    suspend fun publishHome(home:es.planidroid.app.domain.Home,furniture:List<es.planidroid.app.domain.Furniture>,items:List<es.planidroid.app.domain.Item>):SharedSpace=flushMutex.withLock {
         checkUser();requireOnline()
-        require(furniture.size<=150)
+        require(furniture.size<=150){"El hogar supera el límite de 150 muebles compartidos."}
         val id=stable("house",home.id);val parent=spaces.document(id)
         val homeData=data("house",home.name,"{}",home.id)
         val children=furniture.map{f->
@@ -103,18 +121,29 @@ class SharedCloud(private val context:Context){
             val payload=es.planidroid.app.domain.encode(es.planidroid.app.domain.SharedFurniture(f.copy(photo=""),items.filter{it.furnitureId==f.id}.map{it.copy(photo="")}))
             ref to data("furniture",f.name,payload,f.id,id,home.name)
         }
-        // Parent is created first; child security checks require an existing owner-controlled parent.
-        db.runTransaction{tx->val previous=tx.get(parent);check(previous.getBoolean("archived")!=true){"Esta casa compartida se ha eliminado."};if(!previous.exists())tx.set(parent,homeData);Unit}.await()
-        if(children.isNotEmpty())db.runTransaction{tx->
-            val missing=children.filter{(ref,_)->!tx.get(ref).exists()}
-            missing.forEach{(ref,value)->tx.set(ref,value)};Unit
+        // Firestore validates the parent before allowing writes to its children.
+        val group=publish(parent,homeData)
+        val confirmed=if(children.isEmpty())emptyList() else db.runTransaction{tx->
+            val previous=children.associate{(ref,_)->ref to tx.get(ref)}
+            children.mapNotNull{(ref,value)->
+                val saved=previous.getValue(ref)
+                when{
+                    saved.getBoolean("archived")==true->null
+                    saved.exists()->space(saved,"owner")
+                    else->{tx.set(ref,value);published(ref.id,value)}
+                }
+            }
         }.await()
-        return space(parent.get(Source.SERVER).await(),"owner")
+        checkUser()
+        cache.rememberConfirmed(listOf(group)+confirmed)
+        group
     }
     suspend fun publishFurniture(home:es.planidroid.app.domain.Home,f:es.planidroid.app.domain.Furniture,items:List<es.planidroid.app.domain.Item>):SharedSpace {
         publishHome(home,listOf(f),items)
-        val document=spaces.document(stable("furniture",f.id)).get(Source.SERVER).await()
+        val ref=spaces.document(stable("furniture",f.id))
+        val document=ref.get(Source.SERVER).await()
         check(document.exists()&&document.getBoolean("archived")!=true){"Este mueble compartido se ha eliminado."}
+        checkUser()
         return space(document,"owner")
     }
     suspend fun addFurniture(home:SharedSpace,f:es.planidroid.app.domain.Furniture):SharedSpace {
@@ -122,7 +151,7 @@ class SharedCloud(private val context:Context){
         val ref=spaces.document(stable("furniture",f.id))
         val payload=es.planidroid.app.domain.encode(es.planidroid.app.domain.SharedFurniture(f.copy(photo=""),emptyList()))
         db.runTransaction{tx->check(!tx.get(ref).exists());tx.set(ref,data("furniture",f.name,payload,f.id,home.id,home.title));Unit}.await()
-        return space(ref.get(Source.SERVER).await(),"owner")
+        return space(ref.get(Source.SERVER).await(),"owner").also{cache.rememberConfirmed(listOf(it))}
     }
     suspend fun create(kind:String,title:String,body:String){checkUser();requireOnline();require(title.isNotBlank());spaces.document(UUID.randomUUID().toString()).set(mapOf("ownerUid" to uid,"kind" to kind,"title" to title.trim(),"body" to body,"version" to 1L,"updatedAt" to FieldValue.serverTimestamp())).await()}
     suspend fun update(s:SharedSpace,title:String,body:String){
@@ -149,8 +178,31 @@ class SharedCloud(private val context:Context){
         }
         conflicts
     }
-    suspend fun invite(s:SharedSpace,target:String,role:String){checkUser();requireOnline();val e=target.trim();require(e.matches(Regex("[^/~\\s@]+@[^/~\\s@]+\\.[^/~\\s@]+"))&&e!=email);members.document(memberId(s.id,e)).set(mapOf("spaceId" to s.id,"email" to e,"role" to role,"status" to "pending","invitedBy" to uid,"acceptedUid" to "","expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis()+7L*24*60*60*1000)),"updatedAt" to FieldValue.serverTimestamp())).await()}
-    suspend fun respond(m:Membership,accept:Boolean){checkUser();requireOnline();members.document(m.id).update(mapOf("status" to if(accept)"accepted" else "declined","acceptedUid" to if(accept)uid else "","updatedAt" to FieldValue.serverTimestamp())).await()}
+    suspend fun invite(s:SharedSpace,target:String,role:String){
+        checkUser()
+        requireOnline()
+        val trimmed=target.trim()
+        val address=if(trimmed.endsWith("@gmail.com",ignoreCase=true))trimmed.lowercase(Locale.ROOT) else trimmed
+        require(address.length<=254&&address.matches(Regex("[^/~\\s@]+@[^/~\\s@]+\\.[^/~\\s@]+"))){
+            "Escribe el correo de la cuenta de Google de la otra persona."
+        }
+        require(!address.equals(email,ignoreCase=true)){"Usa una cuenta distinta de la tuya."}
+        require(role in listOf("reader","editor","admin")){"Selecciona un permiso válido."}
+        members.document(memberId(s.id,address)).set(mapOf(
+            "spaceId" to s.id,"email" to address,"role" to role,"status" to "pending","invitedBy" to uid,
+            "acceptedUid" to "","expiresAt" to com.google.firebase.Timestamp(java.util.Date(System.currentTimeMillis()+7L*24*60*60*1000)),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )).await()
+    }
+    suspend fun respond(m:Membership,accept:Boolean)=flushMutex.withLock {
+        checkUser();requireOnline()
+        members.document(m.id).update(mapOf(
+            "status" to if(accept)"accepted" else "declined","acceptedUid" to if(accept)uid else "",
+            "updatedAt" to FieldValue.serverTimestamp()
+        )).await()
+        checkUser()
+        cache.rememberConfirmed(responded=m.id)
+    }
     suspend fun participants(s:SharedSpace):List<Membership>{checkUser();requireOnline();return members.whereEqualTo("spaceId",s.id).get(Source.SERVER).await().documents.map(::membership)}
     suspend fun revoke(m:Membership){checkUser();members.document(m.id).delete().await()}
     suspend fun leave(s:SharedSpace){checkUser();members.document(memberId(s.id,email)).delete().await()}
