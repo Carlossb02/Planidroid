@@ -10,6 +10,7 @@ internal sealed interface AssistantAction {
     data class Tasks(val entries:List<Task>):AssistantAction
     data class ShoppingItems(val entries:List<Shopping>):AssistantAction
     data class Plan(val taskId:String):AssistantAction
+    data class Recipe(val entry:SavedRecipe):AssistantAction
 }
 
 @Serializable private data class AssistantPayload(
@@ -17,11 +18,17 @@ internal sealed interface AssistantAction {
     val action:String="",
     val tasks:List<AssistantTaskData> = emptyList(),
     val products:List<AssistantShoppingData> = emptyList(),
-    val taskId:String=""
+    val taskId:String="",
+    val recipe:AssistantRecipeData?=null
 )
 
 @Serializable private data class AssistantTaskData(val title:String="",val due:String="",val minutes:Int=0)
 @Serializable private data class AssistantShoppingData(val name:String="",val quantity:Double?=null,val unit:String="")
+
+@Serializable private data class AssistantRecipeData(
+    val title:String="",val servings:Int=0,val ingredients:List<AssistantShoppingData> = emptyList(),
+    val steps:List<String> = emptyList()
+)
 
 internal object AssistantReplies {
     private val json=Json{ignoreUnknownKeys=true;coerceInputValues=true}
@@ -45,8 +52,22 @@ internal object AssistantReplies {
                     quantitySpecified=quantity!=null,icon=guessIcon(name))
             }.takeIf{it.isNotEmpty()}?.let{AssistantAction.ShoppingItems(it)}
             "plan" -> payload.taskId.takeIf{it in allowedTaskIds}?.let{AssistantAction.Plan(it)}
+            "recipe" -> payload.recipe?.let(::recipe)?.let{AssistantAction.Recipe(it)}
             else -> null
         }
         return AssistantReply(payload.answer.trim().take(5000),action)
+    }
+
+    private fun recipe(payload:AssistantRecipeData):SavedRecipe?{
+        val entries=payload.ingredients.take(60).mapNotNull{ingredient->
+            val name=ingredient.name.trim().take(180)
+            if(name.isBlank())return@mapNotNull null
+            val unit=SpanishUnits.canonical(ingredient.unit)
+            val amount=ingredient.quantity?.takeIf{it.isFinite()&&it>0&&it<=100000}?:0.0
+            RecipeIngredient(name,if(unit.isNullOrBlank())0.0 else amount,unit.orEmpty())
+        }
+        val recipe=SavedRecipe(title=payload.title.trim().take(180),servings=payload.servings.coerceIn(0,100),
+            ingredients=entries,steps=payload.steps.take(30).map{it.trim().take(2000)}.filter(String::isNotBlank),source="gemini")
+        return recipe.takeIf{it.steps.isNotEmpty()&&runCatching{RecipeBook.validate(it)}.isSuccess}
     }
 }

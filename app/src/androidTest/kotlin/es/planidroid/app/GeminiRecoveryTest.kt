@@ -49,6 +49,39 @@ class GeminiRecoveryTest {
         assertTrue(failure?.message.orEmpty().contains("denegó el acceso"))
     }
 
+    @Test fun missingModelsAreDiscoveredAndTheWorkingChoiceIsReused()=runBlocking{
+        val requests=mutableListOf<FixtureConnection>()
+        val gateway=GeminiGateway({"fixture"},connect={url->
+            val response=when{
+                url.path.endsWith("/models")->FixtureConnection(url,200,
+                    """{"models":[{"name":"models/gemini-3.7-flash","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-9.9-flash-image","supportedGenerationMethods":["generateContent"]}]}""")
+                url.path.contains("gemini-3.7-flash")->FixtureConnection(url,200,answer("""{"answer":"Listo","action":"none"}"""))
+                else->FixtureConnection(url,404,"")
+            }
+            response.also{requests+=it}
+        })
+        assertEquals("Listo",gateway.assistantReply("Primera pregunta","","",emptySet()).answer)
+        assertEquals(listOf("POST","POST","GET","POST"),requests.map{it.requestMethod})
+        assertEquals("Listo",gateway.assistantReply("Segunda pregunta","","",emptySet()).answer)
+        assertEquals(5,requests.size)
+        assertTrue(requests.last().url.path.contains("gemini-3.7-flash"))
+    }
+
+    @Test fun malformedAnswerGetsAFormatHintWithoutChangingTheUserPrompt()=runBlocking{
+        val requests=mutableListOf<FixtureConnection>()
+        val gateway=GeminiGateway({"fixture"},connect={url->
+            FixtureConnection(url,200,answer(if(requests.isEmpty())"No es un objeto" else """{"answer":"Corregido","action":"none"}"""))
+                .also{requests+=it}
+        })
+        assertEquals("Corregido",gateway.assistantReply("Mantén mi consulta","","",emptySet()).answer)
+        assertEquals(2,requests.size)
+        val second=JSONObject(requests.last().request.toString())
+        assertTrue(second.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
+            .contains("solo un objeto JSON válido"))
+        assertTrue(second.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0)
+            .getString("text").contains("Mantén mi consulta"))
+    }
+
     private fun answer(value:String):String=JSONObject().put("candidates",JSONArray().put(JSONObject()
         .put("finishReason","STOP").put("content",JSONObject().put("parts",JSONArray().put(JSONObject().put("text",value)))))).toString()
 

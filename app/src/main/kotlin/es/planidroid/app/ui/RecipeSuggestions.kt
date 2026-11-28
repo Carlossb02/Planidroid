@@ -279,7 +279,7 @@ internal fun readRecipes(body:org.json.JSONObject,source:String):List<SavedRecip
 }
 
 private data class IngredientForm(val id:String=newId(),val name:String="",val quantity:String="",val unit:String="")
-@Composable private fun RecipeEditor(initial:SavedRecipe,close:()->Unit,save:(SavedRecipe,(String?)->Unit)->Unit){
+@Composable internal fun RecipeEditor(initial:SavedRecipe,close:()->Unit,save:(SavedRecipe,(String?)->Unit)->Unit){
     var title by remember(initial.id){mutableStateOf(initial.title)}
     var servings by remember(initial.id){mutableStateOf(if(initial.servings>0)initial.servings.toString()else "")}
     var items by remember(initial.id){mutableStateOf(initial.ingredients.map{IngredientForm(name=it.name,quantity=if(it.amount>0)amountText(it.amount)else "",unit=it.unit)}.ifEmpty{listOf(IngredientForm())})}
